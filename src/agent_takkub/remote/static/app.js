@@ -1453,6 +1453,107 @@
     if (thinkingEl) { thinkingEl.remove(); thinkingEl = null; }
   }
 
+  // ----- Read aloud: the browser's own speechSynthesis (free, on-device, no
+  // network call, nothing sent anywhere). No API on this browser = no button.
+  var speech = window.speechSynthesis || null;
+  var canSpeak = !!speech && typeof window.SpeechSynthesisUtterance === "function";
+  var speakingKey = null;
+  var speakRun = 0;
+  var SPEAK_CHUNK = 180; // long utterances get cut off mid-way on Chrome/Android
+
+  function speakKeyFor(ts, text) { return String(ts || "") + "|" + text.slice(0, 48); }
+
+  // What is worth hearing: prose only. Code blocks and tables are noise when
+  // spoken, a URL or a file path is a minute of spelled-out characters.
+  function speakableText(body) {
+    var clone = body.cloneNode(true);
+    var drop = clone.querySelectorAll("pre, table, img");
+    for (var i = 0; i < drop.length; i++) drop[i].remove();
+    var codes = clone.querySelectorAll("code");
+    for (var c = 0; c < codes.length; c++) {
+      var t = codes[c].textContent;
+      if (t.length > 24 && /[\\/]/.test(t)) codes[c].textContent = " พาธไฟล์ ";
+    }
+    var blocks = clone.querySelectorAll("p, li, h1, h2, h3, h4, blockquote, br");
+    for (var b = 0; b < blocks.length; b++) blocks[b].insertAdjacentText("afterend", "\n");
+    return clone.textContent
+      .replace(/https?:\/\/\S+/g, " ลิงก์ ")
+      .replace(/[*_#`|]+/g, " ");
+  }
+
+  function speakChunks(text) {
+    var parts = text.split(/\n+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i].replace(/\s+/g, " ").trim();
+      while (p.length > SPEAK_CHUNK) {
+        var cut = p.lastIndexOf(" ", SPEAK_CHUNK);
+        if (cut < 40) cut = SPEAK_CHUNK;
+        out.push(p.slice(0, cut));
+        p = p.slice(cut).trim();
+      }
+      if (p) out.push(p);
+    }
+    return out;
+  }
+
+  function refreshSpeakButtons() {
+    var btns = document.querySelectorAll(".speak-btn");
+    for (var i = 0; i < btns.length; i++) {
+      var on = btns[i].getAttribute("data-speak-key") === speakingKey;
+      btns[i].textContent = on ? "⏹ หยุด" : "🔊 ฟัง";
+      btns[i].classList.toggle("speaking", on);
+    }
+  }
+
+  function stopSpeaking() {
+    speakRun++;
+    speakingKey = null;
+    if (canSpeak) speech.cancel();
+    refreshSpeakButtons();
+  }
+
+  function toggleSpeak(body, key) {
+    if (!canSpeak) return;
+    if (speakingKey === key) { stopSpeaking(); return; }
+    stopSpeaking();
+    var chunks = speakChunks(speakableText(body));
+    if (!chunks.length) { toast("ไม่มีข้อความให้อ่าน"); return; }
+    var voices = speech.getVoices() || [];
+    var voice = null;
+    for (var v = 0; v < voices.length; v++) {
+      if (/^th\b/i.test(voices[v].lang || "")) { voice = voices[v]; break; }
+    }
+    if (voices.length && !voice) toast("เครื่องนี้ไม่มีเสียงภาษาไทย — เพิ่มได้ที่ตั้งค่าเสียงอ่านของเครื่อง");
+    var run = ++speakRun;
+    speakingKey = key;
+    var finish = function () {
+      if (run !== speakRun) return; // a newer read (or a stop) owns the state
+      speakingKey = null;
+      refreshSpeakButtons();
+    };
+    for (var i = 0; i < chunks.length; i++) {
+      var u = new window.SpeechSynthesisUtterance(chunks[i]);
+      u.lang = "th-TH";
+      if (voice) u.voice = voice;
+      if (i === chunks.length - 1) u.onend = finish;
+      u.onerror = finish;
+      speech.speak(u);
+    }
+    refreshSpeakButtons();
+  }
+
+  function makeSpeakButton(body, key) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "speak-btn";
+    btn.setAttribute("data-speak-key", key);
+    btn.setAttribute("aria-label", "อ่านข้อความนี้ออกเสียง");
+    btn.textContent = "🔊 ฟัง";
+    btn.addEventListener("click", function () { toggleSpeak(body, key); });
+    return btn;
+  }
+
   function appendMsgDom(kind, text, ts, skipScroll) {
     if (typeof text !== "string" || !text) return;
     hideThinking();
@@ -1500,6 +1601,14 @@
     body.innerHTML = kind === "lead" ? renderMarkdown(text) : mdInline(text);
     div.appendChild(body);
     hydrateImages(body, text);
+    if (kind === "lead" && canSpeak) {
+      var speakBtn = makeSpeakButton(body, speakKeyFor(ts, text));
+      if (speakBtn.getAttribute("data-speak-key") === speakingKey) {
+        speakBtn.textContent = "⏹ หยุด"; // a rebuild mid-read keeps the stop state
+        speakBtn.classList.add("speaking");
+      }
+      div.appendChild(speakBtn);
+    }
 
     log.appendChild(div);
     if (!skipScroll) {
