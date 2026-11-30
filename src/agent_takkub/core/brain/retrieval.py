@@ -347,9 +347,23 @@ def _bm25_scores(docs_tokens: list[list[str]], query_tokens: list[str]) -> list[
     return _bm25_from_counts(tfs, df, [len(t) for t in docs_tokens], query_tokens)
 
 
+# Below this many query tokens the plain scan is already a few ms and wins.
+_BM25_POSTINGS_FROM = 64
+
+
 def _bm25_from_counts(
-    tfs: list[dict[str, int]], df: dict[str, int], doc_len: list[int], query_tokens: list[str]
+    tfs: list[dict[str, int]],
+    df: dict[str, int],
+    doc_len: list[int],
+    query_tokens: list[str],
+    token_sets: list[frozenset[str]] | None = None,
 ) -> list[float]:
+    """With `token_sets` (the index's per-doc term sets) and a long query, each
+    (term, doc) weight is computed once and then added per query position, in
+    query order — the same additions as the full scan below, so the scores
+    are bit-identical. The full scan walks the whole query for every doc: a
+    9k-char task over 3,972 records was 15.8M lookups / ~700 ms warm, over
+    `_inject_v2_context`'s 300 ms (#1072)."""
     n = len(tfs)
     if n == 0 or not query_tokens:
         return [0.0] * n
@@ -358,6 +372,24 @@ def _bm25_from_counts(
         t: math.log(1.0 + (n - df.get(t, 0) + 0.5) / (df.get(t, 0) + 0.5))
         for t in set(query_tokens)
     }
+    if token_sets is not None and len(query_tokens) >= _BM25_POSTINGS_FROM:
+        weights: dict[str, list[tuple[int, float]]] = {t: [] for t in idf}
+        query_set = weights.keys()
+        for i in range(n):
+            hits = token_sets[i] & query_set
+            if not hits:
+                continue
+            tf = tfs[i]
+            norm = _BM25_K1 * (1 - _BM25_B + _BM25_B * (doc_len[i] / avgdl if avgdl else 0.0))
+            for t in hits:
+                f = tf.get(t, 0)
+                if f:
+                    weights[t].append((i, idf[t] * (f * (_BM25_K1 + 1)) / (f + norm)))
+        totals = [0.0] * n
+        for t in query_tokens:
+            for i, w in weights[t]:
+                totals[i] += w
+        return totals
     scores: list[float] = []
     for i in range(n):
         tf = tfs[i]
@@ -430,7 +462,9 @@ class RetrievalEngine:
             # be relevant TO, so rank nothing rather than handing back the
             # whole store ordered by recency/trust.
             return []
-        bm25_raw = _bm25_from_counts(index.tfs, index.df, index.doc_len, query_tokens)
+        bm25_raw = _bm25_from_counts(
+            index.tfs, index.df, index.doc_len, query_tokens, index.token_sets
+        )
 
         scored: list[ScoredRecord] = []
         for record, bm25, doc_tokens in zip(records, bm25_raw, index.token_sets, strict=True):

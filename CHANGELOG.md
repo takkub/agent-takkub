@@ -4,6 +4,11 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+### Fixed (แก้ไข)
+
+- **ใบงานยาวยังเริ่มโดยไม่มี context (#1072, ต่อจาก #1069):** หลัง 2.2.63 ยัง timeout ~25% ของ assign และกระจุกที่โปรเจคที่ store ใหญ่ — สาเหตุไม่ใช่ index เย็น แต่การให้คะแนน BM25 เดินทุก record × ทุกคำของ task (task 9k ตัวอักษร × 3,972 records = 15.8 ล้าน lookup, ~700 ms ทั้งที่ index อุ่น) · ตอนนี้คิดน้ำหนักต่อ (คำ, record) ครั้งเดียวแล้วบวกตามลำดับคำเดิม: คะแนนเท่าเดิมทุกบิต, วัดบนสำเนา store จริง 678→178 ms และ 980→165 ms, task สั้นไม่ช้าลง
+- **`takkub task impact` คืน revision null โดยไม่บอกเหตุผล (#1071):** เมื่อ git อ่าน repo ไม่ได้ (repo ย่อยยังไม่มี commit, git timeout, ไม่มี git บน PATH, cwd ไม่มีอยู่) ตอนนี้มี `revision_note` บอก repo และขั้นตอน git ที่ล้ม · ข้อความ reject ของ `done` บอกว่าอ่าน revision ไม่ได้ แทน "revision differs" · ค่า revision ของ repo ที่อ่านได้ไม่เปลี่ยน และ `done` ยัง reject เหมือนเดิมเมื่ออ่านไม่ได้
+
 ## [v2.2.63] - 2026-11-28
 
 เก็บเคสที่เคยพลาดไว้รันซ้ำ (`takkub eval`) + สถานะ "ยกเลิก" แยกจาก FAILED + issue ที่เปิดอยู่ 9 ใบ (#1055 #1058 #1061 #1065–#1070) + README ใหม่

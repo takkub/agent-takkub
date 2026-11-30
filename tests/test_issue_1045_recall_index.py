@@ -98,3 +98,24 @@ def test_incremental_index_matches_a_full_rebuild_through_supersede_and_rewrite(
     _bump_mtime(store.path)
     _same_as_full_rebuild(store)
     assert [r.id for r in retrieval._index_for(store).records] == ["r9"]
+
+
+def test_long_query_scoring_is_bit_identical_to_the_full_scan() -> None:
+    """#1072: a long task text scored every record against every query token
+    (~700 ms warm on a 3,972-record store). The per-term path must give the
+    exact same floats as the scan it replaces — ranking depends on them."""
+    import random
+
+    from agent_takkub.core.brain import retrieval
+
+    rng = random.Random(1072)
+    vocab = [f"w{i}" for i in range(300)]
+    docs = [[rng.choice(vocab) for _ in range(rng.randint(0, 80))] for _ in range(400)]
+    tfs, df = retrieval._term_counts(docs)
+    doc_len = [len(d) for d in docs]
+    sets = [frozenset(d) for d in docs]
+    for size in (1, retrieval._BM25_POSTINGS_FROM - 1, retrieval._BM25_POSTINGS_FROM, 900):
+        query = [rng.choice([*vocab, "absent"]) for _ in range(size)]
+        scan = retrieval._bm25_from_counts(tfs, df, doc_len, query)
+        assert retrieval._bm25_from_counts(tfs, df, doc_len, query, sets) == scan
+        assert any(scan)

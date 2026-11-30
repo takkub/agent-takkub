@@ -479,3 +479,38 @@ def test_real_mode_changes_still_require_plan_and_name_the_clause(task: str) -> 
     plan, error = plan_from_task(task)
     assert plan is None and "required" in error
     assert "triggered by" in error
+
+
+def test_unreadable_revision_says_why_1071(tmp_path: Path, monkeypatch) -> None:
+    """#1071: a sub-repo git cannot read made `task impact` print a bare
+    revision null. The value stays None (done still rejects) but the reason
+    names the repo and the failing git step."""
+    from agent_takkub import impact_contract
+    from agent_takkub.impact_contract import git_revision_detail, validate_evidence
+
+    parent = tmp_path / "parent"
+    if any((d / ".git").exists() for d in (tmp_path.resolve(), *tmp_path.resolve().parents)):
+        pytest.skip("tmp dir sits inside a git tree on this machine")
+    for name in ("good", "unborn"):
+        (parent / name).mkdir(parents=True)
+    _repo(parent / "good")
+    subprocess.run(["git", "init"], cwd=parent / "unborn", check=True, capture_output=True)
+    rev, why = git_revision_detail(parent)
+    assert rev is None and git_revision(parent) is None
+    assert "unborn" in why and "rev-parse HEAD" in why
+    assert git_revision_detail(tmp_path / "missing-dir") == (
+        None,
+        f"the task cwd is not an existing folder: {tmp_path / 'missing-dir'}",
+    )
+    _repo(parent / "unborn")
+    rev, why = git_revision_detail(parent)
+    assert rev.startswith("repos:") and why == "" and rev == git_revision(parent)
+
+    def _slow(*a, **k):
+        raise subprocess.TimeoutExpired(a[0], 5)
+
+    monkeypatch.setattr(impact_contract.subprocess, "run", _slow)
+    assert "timed out after 5s" in git_revision_detail(parent)[1]
+    plan = _plan()
+    msg = validate_evidence(plan, _evidence(plan, "t", "git:abc"), task_id="t", revision=None)
+    assert "could not be read" in msg and "revision_note" in msg

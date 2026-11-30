@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -256,7 +257,11 @@ def validate_evidence(
         return (
             f"impact evidence is missing: {', '.join(missing)} "
             f"(active task_id {task_id}, plan_digest {plan_digest(plan)}"
-            + (f", revision {revision}" if revision else "")
+            + (
+                f", revision {revision}"
+                if revision
+                else ", revision unreadable — see revision_note"
+            )
             + "); see `takkub task impact` for the full schema"
         )
     if evidence.get("plan_digest") != plan_digest(plan):
@@ -264,7 +269,12 @@ def validate_evidence(
             f"impact evidence belongs to a different plan revision "
             f"(evidence {evidence.get('plan_digest')}, active {plan_digest(plan)}){refresh}"
         )
-    if not revision or evidence.get("revision") != revision:
+    if not revision:  # #1071: not the pane's evidence — the tree itself was unreadable
+        return (
+            "the current working-tree revision could not be read; "
+            "`takkub task impact` shows why in revision_note"
+        )
+    if evidence.get("revision") != revision:
         return "impact evidence revision differs from the current working tree" + (
             f" (current revision {revision}: {NO_GIT_HINT})" if no_git else ""
         )
@@ -433,32 +443,59 @@ def git_revision(cwd: str | Path | None, project: str | None = None) -> str | No
     repo is found (see ``NO_GIT_HINT``); ``None`` when a revision could not be
     read (git missing, timeout, bad cwd) — that stays a hard reject.
     The single function `task impact` and the done/subagent-done gate share."""
+    return git_revision_detail(cwd, project)[0]
+
+
+def _unreadable(where: object, exc: BaseException) -> str:
+    """#1071: one line saying why git could not give a revision for *where*."""
+    if shutil.which("git") is None:
+        return "git was not found on PATH"
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"git timed out after {exc.timeout:g}s in {where}"
+    if isinstance(exc, subprocess.CalledProcessError):
+        err = (exc.stderr or b"").decode("utf-8", errors="replace").strip().splitlines()
+        step = " ".join(str(a) for a in exc.cmd[3:])
+        return f"`git {step}` failed in {where}: {(err[0] if err else 'no output')[:200]}"
+    return f"could not read {where}: {type(exc).__name__}: {exc}"
+
+
+def git_revision_detail(
+    cwd: str | Path | None, project: str | None = None
+) -> tuple[str | None, str]:
+    """`git_revision` plus, when the revision is ``None``, why (#1071) — the
+    repo and the git step that failed. Same values, same reject."""
     if not cwd:
-        return None
+        return None, "the task has no cwd"
     try:
         top = _git(["-C", str(cwd), "rev-parse", "--show-toplevel"])
         if top.returncode == 0:
             return _repo_revision(top.stdout.decode("utf-8", errors="replace").strip())
         if not _outside_any_git_tree(cwd):
-            return None
+            if not Path(cwd).is_dir():
+                return None, f"the task cwd is not an existing folder: {cwd}"
+            err = top.stderr.decode("utf-8", errors="replace").strip().splitlines()
+            return None, f"git could not read the work tree at {cwd}: " + (
+                err[0][:200] if err else "no output"
+            )
         base = Path(cwd).resolve()
         repos = _registered_repos(base, project) or _scan_repos(base)
         if not repos:
-            return NO_GIT_REVISION
+            return NO_GIT_REVISION, ""
         digest = hashlib.sha256(b"repos\0")
         for rel, root in sorted((r.relative_to(base).as_posix(), r) for r in repos):
-            rev = _repo_revision(str(root))
+            rev, why = _repo_revision(str(root))
             if rev is None:
-                return None
+                return None, why
             digest.update(rel.encode("utf-8", errors="surrogateescape") + b"\0")
             digest.update(rev.encode("ascii") + b"\0")
-        return "repos:" + digest.hexdigest()[:20]
-    except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
-        return None
+        return "repos:" + digest.hexdigest()[:20], ""
+    except (OSError, ValueError, subprocess.SubprocessError, UnicodeError) as exc:
+        return None, _unreadable(cwd, exc)
 
 
-def _repo_revision(root: str) -> str | None:
-    """``git:<hash>`` of one work tree (#833 format, unchanged by #1070)."""
+def _repo_revision(root: str) -> tuple[str | None, str]:
+    """``git:<hash>`` of one work tree (#833 format, unchanged by #1070), or
+    ``None`` and why it could not be read (#1071)."""
     try:
         head = subprocess.run(
             ["git", "-C", root, "rev-parse", "HEAD"],
@@ -492,6 +529,6 @@ def _repo_revision(root: str) -> str | None:
                         digest.update(chunk)
             else:
                 digest.update(b"<deleted>")
-        return "git:" + digest.hexdigest()[:20]
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return None
+        return "git:" + digest.hexdigest()[:20], ""
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        return None, _unreadable(root, exc)

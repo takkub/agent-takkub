@@ -105,3 +105,4 @@ repo ย่อยมาจาก `paths` ใน projects.json ที่อยู
 (ข้ามโฟลเดอร์ซ่อน, symlink, `node_modules`/`worktrees`/`venv`/`dist`/`build` ฯลฯ) ถ้าไม่เจอ repo เลย
 revision เป็น `no-git` (`task impact` แสดง `revision_note` ว่าหาที่ไหนแล้ว) evidence ใส่ `no-git` หรือ null ได้
 `task impact`, `done` และ `subagent-done` ใช้ฟังก์ชันเดียวกัน (`impact_contract.git_revision`)
+revision เป็น null = git อ่าน repo ไม่ได้ (#1071) — `revision_note` บอก repo และขั้นตอนที่ล้ม แก้ที่ repo นั้นก่อน (`done` ยัง reject)
