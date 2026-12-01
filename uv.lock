@@ -4,7 +4,7 @@ requires-python = ">=3.11"
 
 [[package]]
 name = "agent-takkub"
-version = "2.2.64"
+version = "2.2.65"
 source = { editable = "." }
 dependencies = [
     { name = "markdown" },

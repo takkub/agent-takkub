@@ -39,7 +39,7 @@ import math
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from agent_takkub.bm25_search import tokenize
 from agent_takkub.core.models.memory import (
@@ -83,6 +83,32 @@ _BM25_SATURATION = 4.0
 # matches above cover 1/8 = 0.125, while a genuine hit on the same store
 # ("theme layout admin design") covers 5/15 = 0.33.
 _MIN_QUERY_COVERAGE = 0.2
+
+# #1074: a task text is not a search query. Every real assign measured on two
+# copied production stores (2,481 tasks) had 80+ distinct tokens, most 300+,
+# and against a query that size "fraction of the QUERY a record contains" is a
+# length contest: only the longest 1-2 % of records (2-3k tokens each) can
+# reach the floor, so the same 2-4 giant reports came back for nearly every
+# task — ~5,400 of the 6,000-token budget — whatever the task was about, and a
+# 95-token record (the median) stating exactly the fact the task mentions was
+# never eligible. Above `_LONG_QUERY_TOKENS` distinct tokens coverage is
+# therefore measured against the SMALLER side — how much of the record the
+# task talks about — and in idf mass rather than token count, because a long
+# Thai/English task contains the common trigrams of almost every record.
+_LONG_QUERY_TOKENS = 40
+# The least a record is measured against, in query tokens of average idf
+# (averaged over the tokens the store knows — a token no record contains
+# cannot be shared, so it must not set the scale). Without it the store's
+# many near-empty templated records ("frontend done branch=master ... STATUS:
+# เสร็จ") qualify on their header alone: at 12 the unrelated task above got 8
+# of them back and known-item recall fell to 31 %.
+_LONG_QUERY_MIN_RECORD_TOKENS = 40
+# Measured on the same stores with known-item queries (a real long task from
+# an unrelated project + the middle half of 3 of this store's records): at
+# 0.5, 59 of 81 and 83 of 90 records came back in the top 8 (was 1 and 0) and
+# the unrelated task alone returned nothing (median); 0.4 returned 6 records
+# for the unrelated task and found 32 of the 81.
+_MIN_LONG_QUERY_COVERAGE = 0.5
 
 _W_BM25 = 1.0
 _W_SCOPE = 0.5
@@ -139,9 +165,29 @@ class _StoreIndex:
     doc_len: list[int]
     tfs: list[dict[str, int]]
     df: dict[str, int]
+    # Filled on first use by `_idf_mass` (one dict store, so two threads at
+    # worst compute it twice).
+    lazy: dict = field(default_factory=dict)
 
 
 _INDEX_CACHE_MAX = 64
+
+
+def _idf(n: int, df: int) -> float:
+    return math.log(1.0 + (n - df + 0.5) / (df + 0.5))
+
+
+def _idf_mass(index: _StoreIndex) -> list[float]:
+    """Per record: the summed idf of its distinct tokens — the denominator of
+    a long query's coverage (#1074). Depends on the store only, so it is kept
+    with the index."""
+    mass = index.lazy.get("idf_mass")
+    if mass is None:
+        n = len(index.records)
+        idf = {t: _idf(n, d) for t, d in index.df.items()}
+        mass = [sum(map(idf.__getitem__, toks)) for toks in index.token_sets]
+        index.lazy["idf_mass"] = mass
+    return mass
 
 
 def _term_counts(docs_tokens: list[list[str]]) -> tuple[list[dict[str, int]], dict[str, int]]:
@@ -466,11 +512,35 @@ class RetrievalEngine:
             index.tfs, index.df, index.doc_len, query_tokens, index.token_sets
         )
 
+        query_len = len(query_set)
+        long_query = query_len > _LONG_QUERY_TOKENS
+        if long_query:
+            n = len(records)
+            df = index.df
+            query_idf = {t: _idf(n, df.get(t, 0)) for t in query_set}
+            query_mass = sum(query_idf.values())
+            known = [w for t, w in query_idf.items() if t in df]
+            least_mass = (
+                _LONG_QUERY_MIN_RECORD_TOKENS * sum(known) / len(known) if known else query_mass
+            )
+            doc_mass = _idf_mass(index)
+
         scored: list[ScoredRecord] = []
-        for record, bm25, doc_tokens in zip(records, bm25_raw, index.token_sets, strict=True):
-            coverage = len(query_set & doc_tokens) / len(query_set)
-            if coverage < _MIN_QUERY_COVERAGE:
+        for i, (record, bm25, doc_tokens) in enumerate(
+            zip(records, bm25_raw, index.token_sets, strict=True)
+        ):
+            shared = query_set & doc_tokens
+            if not shared:
                 continue
+            if long_query:
+                against = min(query_mass, max(doc_mass[i], least_mass))
+                coverage = sum(map(query_idf.__getitem__, shared)) / against
+                if coverage < _MIN_LONG_QUERY_COVERAGE:
+                    continue
+            else:
+                coverage = len(shared) / query_len
+                if coverage < _MIN_QUERY_COVERAGE:
+                    continue
             relevance = coverage * (bm25 / (bm25 + _BM25_SATURATION)) if bm25 > 0 else 0.0
             if relevance <= 0.0:
                 continue

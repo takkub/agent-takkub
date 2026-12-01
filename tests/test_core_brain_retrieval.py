@@ -163,3 +163,101 @@ def test_recall_is_deterministic_across_repeated_calls(store):
     first = [r.id for r in engine.recall("project fact", scope=Scope.PROJECT, now=_NOW)]
     second = [r.id for r in engine.recall("project fact", scope=Scope.PROJECT, now=_NOW)]
     assert first == second
+
+
+# ---- #1074: a long multi-topic task is not a search query -------------------
+
+_LONG_TASK = """[scope: normal] งาน backend รอบนี้มี 3 เรื่อง ทำตามลำดับ แล้วรายงาน STATUS / CHANGED / EVIDENCE / REMAINING
+ทดสอบของจริงว่าสิ่งที่แก้ทำงานถูก รันจริง เปิดดูจริง เรียกฟังก์ชันจริง ไม่ต้องเขียนไฟล์เทสใหม่ ถ้าไฟล์ที่แตะมีเทสอยู่แล้วให้รัน targeted เฉพาะไฟล์นั้น
+1. ผู้ใช้ถูกเด้งออกจากระบบกลางงาน: the auth session timeout fires after 15 minutes because the refresh token rotation is skipped when the access token is still valid
+2. หน้ารายงานค้างตอนคนใช้เยอะ: database connection pool exhausted under load, pgbouncer pool size 20 with prisma opening one connection per request
+3. พนักงานระดับ supervisor ต้องอนุมัติถอนเงินเกิน 50000 บาทได้ แต่ตอนนี้ permission rule ปฏิเสธ withdraw approval เพราะ role guard เช็คแค่ admin
+ข้อห้าม: ห้าม commit ห้าม push ห้ามแตะ frontend ห้ามรัน full suite ตอนเครื่องไม่ว่าง
+เกณฑ์รับงาน: existing tests pass, report changed behavior and remaining limitations, attach reproducible commands
+"""
+
+_GIANT = " ".join(
+    f"STATUS เสร็จ รอบ {i} ทดสอบของจริง รันจริง รายงาน CHANGED EVIDENCE REMAINING ห้าม commit ห้าม push "
+    f"ระบบ ผู้ใช้ หน้า รายงาน พนักงาน ถอนเงิน เครื่อง ไฟล์ เทส existing tests pass report changed behavior "
+    f"the after because when is with one per request under load size role admin deploy build image tag{i}"
+    for i in range(40)
+)
+
+
+def _long_task_store(store) -> None:
+    store.append_event(
+        _rec(
+            id="auth",
+            content="backend done — STATUS: เสร็จ ผู้ใช้ถูกเด้งออกจากระบบกลางงาน: the auth session "
+            "timeout fires after 15 minutes because the refresh token rotation is skipped when "
+            "the access token is still valid. แก้ให้ rotation ทำงานทุกครั้งที่ refresh แล้ว "
+            "ทดสอบด้วยบัญชีจริง ไม่เด้งออกอีกใน 40 นาที",
+        )
+    )
+    store.append_event(
+        _rec(
+            id="pool",
+            content="devops done — STATUS: เสร็จ หน้ารายงานค้างตอนคนใช้เยอะ: database connection "
+            "pool exhausted under load, pgbouncer pool size 20 with prisma opening one connection "
+            "per request. ปรับ connection_limit เป็น 5 ต่อ instance แล้ววัดซ้ำ ไม่ค้างที่ 200 "
+            "concurrent",
+        )
+    )
+    store.append_event(
+        _rec(
+            id="perm",
+            content="backend done — STATUS: เสร็จ พนักงานระดับ supervisor ต้องอนุมัติถอนเงินเกิน "
+            "50000 บาทได้ permission rule ปฏิเสธ withdraw approval เพราะ role guard เช็คแค่ "
+            "admin. เพิ่ม supervisor ใน guard แล้วทดสอบอนุมัติ 60000 บาทผ่าน",
+        )
+    )
+    store.append_event(
+        _rec(
+            id="unrelated",
+            content="designer done — STATUS: เสร็จ sticker pack thumbnails are rendered at 240px "
+            "with a transparent background for the LINE store listing; ตรวจขอบภาพแล้วไม่มีรอยหยัก "
+            "ส่งไฟล์ png ครบ 40 ชิ้นพร้อม tab icon และ main image",
+            trust=Trust.COCKPIT_MEASURED,
+            confidence=Confidence.HIGH,
+        )
+    )
+    store.append_event(_rec(id="giant", content=_GIANT))
+
+
+def test_long_multi_topic_task_recalls_the_short_records_it_mentions(store):
+    """#1074: against a few-hundred-token task, "fraction of the QUERY a
+    record contains" can only be reached by the longest records, so a short
+    record stating exactly what the task mentions was never eligible."""
+    _long_task_store(store)
+    ranked = RetrievalEngine(store).recall(_LONG_TASK, scope=Scope.PROJECT, now=_NOW)
+    assert {"auth", "pool", "perm"} <= {r.id for r in ranked}
+
+
+def test_long_task_does_not_return_the_longest_record_for_its_boilerplate(store):
+    """#1074, measured on two production stores: the same 2-4 giant reports
+    (2-3k tokens) came back for 109 of 150 tasks because they contain every
+    common word a task is written with."""
+    _long_task_store(store)
+    ids = [r.id for r in RetrievalEngine(store).recall(_LONG_TASK, scope=Scope.PROJECT, now=_NOW)]
+    assert "giant" not in ids
+    assert "unrelated" not in ids
+
+
+def test_long_task_about_nothing_in_the_store_recalls_nothing(store):
+    """#333 must hold for long queries too: recent + high-trust is not
+    relevance."""
+    _long_task_store(store)
+    task = _LONG_TASK.split("\n1. ")[0] + "\n" + _LONG_TASK.split("ข้อห้าม")[1]
+    task += "\nออกแบบโลโก้ใหม่ให้ร้านกาแฟ สีน้ำตาลอ่อน ตัวอักษรโค้งมน ส่งไฟล์ svg และ png ขนาด 512" * 2
+    assert RetrievalEngine(store).recall(task, scope=Scope.PROJECT, now=_NOW) == []
+
+
+def test_single_topic_query_keeps_the_short_query_ranking(store):
+    """The long-query measure starts above `_LONG_QUERY_TOKENS`; below it the
+    #333 coverage floor and ranking are unchanged."""
+    _long_task_store(store)
+    ranked = RetrievalEngine(store).recall(
+        "database connection pool exhausted", scope=Scope.PROJECT, now=_NOW
+    )
+    assert next(r.id for r in ranked) == "pool"
+    assert "unrelated" not in {r.id for r in ranked}
