@@ -409,6 +409,7 @@
         "agent_takkub.config",
         "agent_takkub.lead_context",
         "agent_takkub.mcp_bridge",
+        "agent_takkub.memory_prompt",
         "agent_takkub.orchestrator_text",
         "agent_takkub.pane_env",
         "agent_takkub.permission_gates",
@@ -425,7 +426,7 @@
         "agent_takkub.doctor"
       ],
       "fan_in": 1,
-      "fan_out": 14
+      "fan_out": 15
     },
     {
       "module": "agent_takkub.boot_flow",
@@ -3411,9 +3412,10 @@
       "module": "agent_takkub.memory_prompt",
       "imports": [],
       "imported_by": [
+        "agent_takkub.boot_context",
         "agent_takkub.spawn_engine"
       ],
-      "fan_in": 1,
+      "fan_in": 2,
       "fan_out": 0
     },
     {

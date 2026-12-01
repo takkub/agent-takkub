@@ -994,15 +994,11 @@ def set_open_tabs(names: list[str]) -> None:
 # churn, so it's the default for verify/smoke runs.
 _DEV_SERVER_HYGIENE = (
     "\n\n## รัน web/dev server (กฎกลาง — ทุกโปรเจค)\n"
-    "- **เพื่อ verify / smoke test หน้าเว็บ Next: ใช้ `next build && next start` "
-    "ไม่ใช่ `next dev`.** `next dev` (HMR) fork postcss/jest-worker subprocess "
-    "ต่อ compile แล้ว leak — เคยพอกถึง ~3170 node proc / 18 GB. "
-    "`next build && next start` ไม่มี worker churn นั้น.\n"
-    "- `next dev` ใช้เฉพาะตอน **iterative UI dev ที่ต้องการ HMR จริงๆ** เท่านั้น "
-    "และต้อง background (`&` + redirect หรือ `nohup`) + **ปิด server เมื่อเสร็จงาน** "
-    "อย่าทิ้งค้าง.\n"
-    "- หลักเดียวกันกับ dev server อื่น (vite, `nest --watch`, `pnpm dev`): "
-    "background เสมอ ห้าม foreground + ปิดเมื่อจบ.\n"
+    "- To verify or smoke-test a Next page use `next build && next start`, not "
+    "`next dev`: its HMR workers leak (~3170 node processes / 18 GB once).\n"
+    "- `next dev` and other dev servers (vite, `nest --watch`, `pnpm dev`) only "
+    "when HMR is really needed — always in the background (`&` + redirect, or "
+    "`nohup`), never foreground, and stop them when the work is done.\n"
 )
 
 
@@ -1013,18 +1009,16 @@ _DEV_SERVER_HYGIENE = (
 # distinguish it from "idle, forgot takkub done".
 _NON_INTERACTIVE_HYGIENE = (
     "\n\n## รัน shell แบบ non-interactive (กฎกลาง — ทุกโปรเจค)\n"
-    "- **ห้ามรันคำสั่งที่รอ y/N จาก user**: "
-    "`npx` → ใช้ `npx --yes <pkg>`, "
-    "`npm install` → `npm ci` หรือ `npm install --yes`, "
-    "`git` → ต้อง cache credential ก่อน (`GIT_TERMINAL_PROMPT=0` inject อัตโนมัติ → git fail แทน prompt)\n"
-    "- **อย่าใช้ `npx <pkg>` ตรงๆ** ถ้า pkg ยังไม่ติดตั้ง — "
-    "npx จะถาม 'Ok to proceed? (y)' แล้วปิดกั้น pane ถาวร; "
-    "ใช้ test runner ของโปรเจค (`pytest`, `jest`, `vitest`, `pnpm test`) แทนเสมอ\n"
-    "- คำสั่งที่รอ 'Press any key', 'Are you sure', 'Overwrite?' → "
-    "ต้องผ่าน flag `--force` / `--yes` / `--no-interaction` "
-    "หรือ pipe `yes |` ก่อนเรียก\n"
-    "- **เรียก CLI takkub ด้วย `takkub <cmd>` เท่านั้น ห้าม `python -m agent_takkub`** — "
-    "`takkub` อยู่บน PATH ใน pane อยู่แล้ว การรัน `python -m agent_takkub` จะบูต GUI cockpit ซ้อน\n"
+    "- **Never run a command that waits for y/N or a keypress** ('Ok to proceed?', "
+    "'Press any key', 'Are you sure', 'Overwrite?'): `npx --yes <pkg>`, `npm ci` or "
+    "`npm install --yes`, `--force` / `--yes` / `--no-interaction`, or pipe `yes |`. "
+    "git fails instead of prompting (`GIT_TERMINAL_PROMPT=0` is set for you), so "
+    "credentials must already be cached.\n"
+    "- **Do not `npx <pkg>` a package that is not installed** — it asks "
+    "'Ok to proceed? (y)' and blocks the pane for good; use the project's test "
+    "runner (`pytest`, `jest`, `vitest`, `pnpm test`).\n"
+    "- **Call the CLI as `takkub <cmd>`, never `python -m agent_takkub`** — that "
+    "boots a second cockpit GUI.\n"
 )
 
 
@@ -1041,12 +1035,12 @@ _NON_INTERACTIVE_HYGIENE = (
 # reduction-wave4.md).
 _TOKEN_DISCIPLINE_HYGIENE = (
     "\n\n## วินัยโทเคน (กฎกลาง — ทุก session)\n"
-    "- **ก่อน Read ไฟล์ที่อ่านไปแล้วในเทิร์นนี้/ก่อนหน้า** — ใช้เนื้อหาที่มีอยู่ใน "
-    "context แทน อย่าอ่านซ้ำ (เว้นแต่ไฟล์ถูกแก้ไประหว่างนั้นจริงๆ)\n"
-    "- **อย่าเรียก tool แบบเดา** ('เผื่อมีข้อมูล') — เรียกเมื่อมีเหตุผลจากงานจริงเท่านั้น "
-    "แต่ละ tool call ที่ไม่จำเป็นคือ context ที่ค้างและถูกชาร์จซ้ำทุก turn ถัดไป\n"
-    "- **ผลลัพธ์ก้อนใหญ่** (log เต็ม, dump, ผลสแกนทั้งไดเรกทอรี) **→ เขียนลงไฟล์แล้วสรุปสั้นๆ "
-    "กลับมาในคำตอบ** อย่าดึงก้อนดิบเข้า context หลักถ้าไม่จำเป็นต้องอ่านทั้งหมด\n"
+    "- Do not Read a file that is already in your context again, unless it "
+    "really changed in between.\n"
+    "- No speculative tool calls ('in case there is something'): every result "
+    "stays in context and is charged again on each later turn.\n"
+    "- Large output (full logs, dumps, whole-directory scans) → write it to a "
+    "file and bring back a short summary, not the raw text.\n"
 )
 
 

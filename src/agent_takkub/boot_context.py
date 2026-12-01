@@ -158,15 +158,9 @@ def measure_role_appendix(base_role: str, project_ns: str) -> list[CategoryMeasu
     if mem_path is not None:
         # Fixed-template pointer block — length dominated by the path string
         # itself, which we have exactly; matches spawn_engine's real text.
-        pointer = (
-            "\n\n---\n\n## 📋 Project memory (Lead's constraint registry)\n\n"
-            "Lead ของ project นี้มี auto-memory ที่บันทึก domain rules ไว้ที่:\n\n"
-            f"`{mem_path}`\n\n"
-            "อ่านก่อนเริ่มงานที่แตะ: dependency, lockfile, docker, ports, vendor "
-            f'pattern, หรือ tool ที่โปรเจ็คระบุว่าใช้:\n\n```\nRead("{mem_path}")\n```\n\n'
-            "MEMORY.md เป็น index — แต่ละ entry ชี้ไปยัง memory file ที่อธิบาย rule "
-            "นั้นๆ อ่านเฉพาะ file ที่เกี่ยวกับงานของคุณ ไม่ต้องอ่านทั้งหมด"
-        )
+        from .memory_prompt import project_memory_block
+
+        pointer = project_memory_block(mem_path)
         out.append(_cat("project_memory_pointer", pointer, str(mem_path)))
 
     try:

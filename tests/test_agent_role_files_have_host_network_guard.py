@@ -47,7 +47,9 @@ class TestRoleFileHostNetworkGuard:
         """A prohibition with no safe alternative just leaves the agent
         guessing (or retrying the same dangerous route)."""
         content = role_file.read_text(encoding="utf-8")
-        assert "มือถือ" in content, f"{role_file.name} never names the second-device alternative"
+        assert "**phone**/second device" in content, (
+            f"{role_file.name} never names the second-device alternative"
+        )
 
     def test_no_role_is_allowlisted(self, role_file: Path) -> None:
         """Unlike the browser-driver rule, this one has no permission

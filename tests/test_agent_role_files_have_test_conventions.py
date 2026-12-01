@@ -55,13 +55,13 @@ class TestRoleFileTestConventionsGuard:
         fragments the project's own convention — it must follow what
         already exists, or say so and move on rather than deciding alone."""
         content = role_file.read_text(encoding="utf-8")
-        assert "ห้ามสร้างโฟลเดอร์" in content, (
+        assert "**no new folder**" in content, (
             f"{role_file.name} is missing the no-new-test-convention rule"
         )
 
     def test_forbids_scratch_files_in_repo(self, role_file: Path) -> None:
         content = role_file.read_text(encoding="utf-8")
-        assert "ห้ามทิ้งไฟล์ scratch ใน repo" in content, (
+        assert "**Never leave scratch files in the repo**" in content, (
             f"{role_file.name} is missing the no-scratch-files-in-repo rule"
         )
 

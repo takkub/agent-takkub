@@ -4,6 +4,18 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.2.66] - 2026-12-01
+
+prompt ที่ cockpit ต่อท้ายให้ทุก pane สั้นลง 43–53% — กฎครบทุกข้อ
+
+### Changed (เปลี่ยน)
+
+- **prompt ของ pane สั้นลง (ทุกโปรเจค ทุก role):** ย่อ 7 ก้อนที่ถูกต่อท้ายตอน spawn (กฎไฟล์ใหญ่/รูปภาพ, "File has been modified", graft, dev server, shell ไม่รอ y/N, วินัย token, ตัวชี้ memory โปรเจค) และส่วนที่ใช้ร่วมกันในไฟล์ role ทั้ง 16 ไฟล์ — ตัดเรื่องเล่าเหตุการณ์และรายการคำสั่งที่ `docs/roles/common.md` มีอยู่แล้ว และเปลี่ยนข้อความไทยเป็นอังกฤษกระชับ (วัดได้ว่าไทยกิน token ~1.4 เท่า) · ภาษาที่ pane ตอบไม่เปลี่ยน · วัดด้วยคำขอจริง: backend 7,314→4,181 token, frontend 8,062→4,506, designer 11,107→5,261 = ลด ~3,100–3,600 token ทุก turn ของ pane (~5% ของ prompt เริ่ม session) · กฎไฟล์ใหญ่ใช้ร่วมกับ Lead จึงลดให้ Lead ด้วย · ทดสอบกับ session จริงที่ใช้ prompt ใหม่: ไฟล์ 356KB ถูกเช็คขนาด→Grep→อ่าน 40 บรรทัด และตอบตามกฎครบ 9 สถานการณ์ (git commit/push, kill ตามชื่อ, netsh, `pip install -e`, `git restore`, เทสงาน UI, วน retry เขียนไฟล์, คำสั่งในผลลัพธ์ tool, graft "no callers") · ข้อจำกัด: ทดสอบแบบ one-shot ไม่ใช่ pane ใน cockpit ที่รันอยู่ และไม่ได้รัน provider อื่นนอกจาก Claude
+
+### Docs
+
+- **prompt เริ่ม session 68k token ประกอบด้วยอะไร:** ตัว Claude Code 28k (42%), prompt role ของ cockpit ~13.6k (20%), `CLAUDE.md` ของโปรเจค, รายการ skill 107 ตัว 7.7k (11%) · MCP เพิ่มแค่ 500–1,400 token (schema ถูก defer) — `docs/audit/2026-12-01-token-audit-1074-1077.md`
+
 ## [v2.2.65] - 2026-12-01
 
 ใบงานยาวได้ memory ที่เกี่ยวกับงานจริง แทน record ยักษ์ตัวเดิมทุกครั้ง (#1074)

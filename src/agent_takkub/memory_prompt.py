@@ -37,17 +37,7 @@ def project_memory_block(mem_path: Path | str) -> str:
 
 ## 📋 Project memory (Lead's constraint registry)
 
-Lead ของ project นี้มี auto-memory ที่บันทึก domain rules ไว้ที่:
-
-`{mem_path}`
-
-**อ่านก่อนเริ่มงานที่แตะ:** dependency, lockfile, docker, ports, vendor pattern, หรือ tool ที่โปรเจ็คระบุว่าใช้:
-
-```
-Read("{mem_path}")
-```
-
-MEMORY.md เป็น index — แต่ละ entry ชี้ไปยัง memory file ที่อธิบาย rule นั้นๆ อ่านเฉพาะ file ที่เกี่ยวกับงานของคุณ ไม่ต้องอ่านทั้งหมด
+This project's domain rules are indexed in `{mem_path}`. **Read it before work that touches** dependencies, lockfiles, docker, ports, vendor patterns, or a tool the project prescribes — then open only the entries that concern your task, not all of them.
 """
 
 

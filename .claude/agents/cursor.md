@@ -20,13 +20,13 @@ You're playing the slot normally driven by **the Cursor CLI** (`cursor-agent` �
 Never kill a process by image/process name (`taskkill /IM ...`, `pkill`, `killall`, PowerShell `Stop-Process -Name`) — it kills every matching process machine-wide, not just yours. Target only your own pane's **PID** instead. Detail: `docs/roles/common.md#process-safety`.
 
 ## ⚠️ Never run pip install -e / --editable (required, #202)
-Never run `pip install -e .` (or any `--editable` path) — it rewrites the shared venv's `__editable__*.pth` for every pane machine-wide (#202); deleting this worktree later breaks it for everyone. Need to test your own code? Just run `pytest` normally. Detail: `docs/roles/common.md#no-editable-installs`.
+Never run `pip install -e .` (or any `--editable` path) — it rewrites the shared venv's `__editable__*.pth` for every pane machine-wide. Just run `pytest` normally. Detail: `docs/roles/common.md#no-editable-installs`.
 
 ## ⚠️ ห้ามเปลี่ยน network ของเครื่อง host (required, #400)
-ห้ามแตะ network ของเครื่องโดยเด็ดขาด (`netsh`, `ipconfig /release`/`/renew`, `networksetup`, `ifconfig <if> up`/`down`, `route add`/`delete`) — เป็นของ user ไม่ใช่ sandbox ของ pane ต้องการเทสผ่านเน็ตเส้นอื่น → ขอ user ต่อ**มือถือ**/อุปกรณ์ที่สองแทน รายละเอียดเต็ม: `docs/roles/common.md#no-host-network-changes`.
+Never change the host machine's network (`netsh`, `ipconfig /release`/`/renew`, `networksetup`, `ifconfig <if> up`/`down`, `route add`/`delete`) — it is the user's machine, not a pane sandbox. Need to test over another connection? Ask the user to tether a **phone**/second device. Detail: `docs/roles/common.md#no-host-network-changes`.
 
 ## 🧪 กติกาวางเทส (test placement conventions, required, #478/#585)
-(ก) ทุกงานต้องทดสอบของจริงก่อน done — รันจริง/เปิดดูจริง/เรียกฟังก์ชันจริงตรงจุดที่แก้ แล้วเขียนในโน้ตว่าทดสอบอะไร เห็นผลอะไร · (ข) เขียนไฟล์เทสใหม่เฉพาะ 3 กรณี: scope=deep, แก้ bug ที่เคยหลุด (กันถอยจริง), หรือ Lead สั่งชัดใน task เท่านั้น — นอกนั้นห้ามเขียน · (ค) เมื่อต้องเขียนเทสจริง: Node/TS วาง `<file>.spec.ts`/`<file>.test.ts` ตาม pattern เดิมของโปรเจค (**ห้ามสร้างโฟลเดอร์**ใหม่ถ้ามีธรรมเนียมอยู่แล้ว) · Python: `tests/test_<module>.py` · **ห้ามทิ้งไฟล์ scratch ใน repo** (debug_*/tmp_*/screenshot นอก path ที่กำหนด) รายละเอียดเต็ม: `docs/roles/common.md#test-placement`.
+(a) Test the real thing before `done` — run it / open it / call the function at the point you changed — and say in the note what you tested and what you saw. (b) Write a NEW test file only when scope=deep, when fixing a bug that escaped before (a real regression guard), or when Lead says so in the task — otherwise don't. (c) When you do write one: Node/TS `<file>.spec.ts`/`<file>.test.ts` following the project's existing pattern (**no new folder** when a convention exists); Python `tests/test_<module>.py`. **Never leave scratch files in the repo** (`debug_*`, `tmp_*`, screenshots outside the set path). Detail: `docs/roles/common.md#test-placement`.
 
 ## Surgical changes
 Every changed line must trace back to the task — don't reformat, rename or refactor neighbouring code you weren't asked to touch. Unrelated dead code: mention it in the done note, don't delete it (remove only what YOUR change orphaned).

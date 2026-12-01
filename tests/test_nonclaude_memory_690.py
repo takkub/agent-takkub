@@ -246,7 +246,8 @@ def test_managed_agents_md_does_not_duplicate_memory_in_the_paste(qapp, monkeypa
 def test_project_block_is_what_claude_teammates_always_got():
     block = memory_prompt.project_memory_block("C:/x/MEMORY.md")
     assert "📋 Project memory (Lead's constraint registry)" in block
-    assert 'Read("C:/x/MEMORY.md")' in block
+    assert "`C:/x/MEMORY.md`" in block
+    assert "Read it before" in block
 
 
 def test_paste_note_is_empty_when_there_is_nothing_to_point_at():
