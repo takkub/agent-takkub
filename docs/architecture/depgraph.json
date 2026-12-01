@@ -1,6 +1,6 @@
 {
   "generated_by": "grimp 3.14",
-  "module_count": 379,
+  "module_count": 380,
   "modules": [
     {
       "module": "agent_takkub",
@@ -210,9 +210,11 @@
         "agent_takkub.autostart",
         "agent_takkub.bg_pool",
         "agent_takkub.boot_flow_window",
+        "agent_takkub.cached_read",
         "agent_takkub.cockpit_theme",
         "agent_takkub.config",
         "agent_takkub.custom_roles",
+        "agent_takkub.gil_handoff",
         "agent_takkub.gpu_fallback",
         "agent_takkub.main_window",
         "agent_takkub.orchestrator",
@@ -229,7 +231,7 @@
         "agent_takkub.__main__"
       ],
       "fan_in": 1,
-      "fan_out": 21
+      "fan_out": 23
     },
     {
       "module": "agent_takkub.auto_issue_capture",
@@ -504,6 +506,7 @@
         "agent_takkub.bg_pool"
       ],
       "imported_by": [
+        "agent_takkub.app",
         "agent_takkub.backlog",
         "agent_takkub.config",
         "agent_takkub.core.migration.backup",
@@ -520,7 +523,7 @@
         "agent_takkub.usage_ledger",
         "agent_takkub.user_profile"
       ],
-      "fan_in": 15,
+      "fan_in": 16,
       "fan_out": 1
     },
     {
@@ -2920,6 +2923,15 @@
         "agent_takkub.token_meter"
       ],
       "fan_in": 5,
+      "fan_out": 0
+    },
+    {
+      "module": "agent_takkub.gil_handoff",
+      "imports": [],
+      "imported_by": [
+        "agent_takkub.app"
+      ],
+      "fan_in": 1,
       "fan_out": 0
     },
     {

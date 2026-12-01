@@ -31,7 +31,18 @@ def test_watchdog_predicates_render_once_per_output_generation(monkeypatch) -> N
         render_calls += 1
         return real_render(screen)
 
+    # After the first whole-screen render a batch only re-renders its dirty
+    # rows (`_render_rows_incremental`), so that is the second render to count.
+    real_incremental = pty_mod._render_rows_incremental
+    incremental_calls = 0
+
+    def _counted_incremental(screen, rows):
+        nonlocal incremental_calls
+        incremental_calls += 1
+        return real_incremental(screen, rows)
+
     monkeypatch.setattr(pty_mod, "_safe_screen_display", _counted_render)
+    monkeypatch.setattr(pty_mod, "_render_rows_incremental", _counted_incremental)
     s = PtySession(cols=80, rows=24)
     assert render_calls == 0
 
@@ -48,7 +59,9 @@ def test_watchdog_predicates_render_once_per_output_generation(monkeypatch) -> N
     assert render_calls == 1
 
     s._feed_and_log(b"\r\nnext output")
-    assert render_calls == 2
+    assert (render_calls, incremental_calls) == (1, 1)
+    assert "next output" in "\n".join(s.display_lines())
+    assert (render_calls, incremental_calls) == (1, 1)
 
 
 def test_on_bytes_no_longer_feeds_pyte() -> None:

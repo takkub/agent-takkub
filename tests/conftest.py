@@ -1661,6 +1661,10 @@ def _stop_usage_poll_thread_after_test():
     was charged to that test by the #344 check (CI ubuntu, 2026-12-01: a
     patched fetcher returning None failed a worktree test)."""
     yield
+    cr = sys.modules.get("agent_takkub.cached_read")
+    if cr is not None:
+        # GUI-only mode (app.main); never let one test leave it on for the rest.
+        cr.serve_stale_on_ui_thread(False)
     pu = sys.modules.get("agent_takkub.provider_usage")
     if pu is None:
         return

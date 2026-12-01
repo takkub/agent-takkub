@@ -11,6 +11,7 @@ The terminal widget consumes the screen state, the orchestrator triggers writes.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import re
@@ -283,12 +284,18 @@ class _DimAwareScreen(pyte.Screen):
             return
         last = line[col]
         line[col] = last._replace(data=unicodedata.normalize("NFC", last.data + mark))
+        # A direct cell write: tell the incremental renderer this row changed.
+        self.dirty.add(y if x else y - 1)
 
     def select_graphic_rendition(self, *attrs: int, **kwargs) -> None:
         dim = _sgr_dim_after(bool(getattr(self.cursor.attrs, "dim", False)), attrs)
         super().select_graphic_rendition(*attrs, **kwargs)
         base = tuple(self.cursor.attrs)[: len(pyte.screens.Char._fields)]
         self.cursor.attrs = _DimChar(*base, dim)
+
+
+# Batches between two whole-screen renders (see `_display_lines_locked`).
+_FULL_RENDER_EVERY = 64
 
 
 def _safe_screen_display(screen: pyte.Screen, *, skip_dim: bool = False) -> list[str]:
@@ -314,25 +321,48 @@ def _safe_screen_display(screen: pyte.Screen, *, skip_dim: bool = False) -> list
     stub). Rendering the stub as empty instead of indexing it removes the crash at
     the source. See runtime/events.log ``idle_watchdog_pane_error`` entries.
     """
-    rows: list[str] = []
-    for y in range(screen.lines):
-        line = screen.buffer[y]
-        chars: list[str] = []
-        skip_stub = False
-        for x in range(screen.columns):
-            if skip_stub:  # the legitimate stub right after a wide char
-                skip_stub = False
-                continue
-            cell = line[x]
-            data = cell.data
-            if not data:  # orphaned stub / empty cell — pyte would IndexError here
-                continue
-            skip_stub = wcwidth(data[0]) == 2
-            if skip_dim and getattr(cell, "dim", False):
-                data = " "  # faint = provider hint/ghost text, never user input
-            chars.append(data)
-        rows.append("".join(chars))
-    return rows
+    buffer, columns = screen.buffer, screen.columns
+    return [_render_row(buffer[y], columns, skip_dim) for y in range(screen.lines)]
+
+
+def _render_row(line, columns: int, skip_dim: bool = False) -> str:
+    chars: list[str] = []
+    skip_stub = False
+    for x in range(columns):
+        if skip_stub:  # the legitimate stub right after a wide char
+            skip_stub = False
+            continue
+        cell = line[x]
+        data = cell.data
+        if not data:  # orphaned stub / empty cell — pyte would IndexError here
+            continue
+        ch = data[0]
+        # Nothing below U+1100 is double-width, so ASCII/Latin/Thai cells skip
+        # the wcwidth() call (most of this loop's cost).
+        skip_stub = ch >= "ᄀ" and wcwidth(ch) == 2
+        if skip_dim and getattr(cell, "dim", False):
+            data = " "  # faint = provider hint/ghost text, never user input
+        chars.append(data)
+    return "".join(chars)
+
+
+def _render_rows_incremental(screen: pyte.Screen, rows: list[str]) -> None:
+    """Bring *rows* (a full render of this same screen, same geometry) up to
+    date by re-rendering only the rows pyte marked dirty since the last call.
+
+    Every PTY batch used to re-render the whole screen in Python — rows x
+    columns cell visits per batch, per pane — and a busy pane sends tens of
+    batches a second, each one a GIL hold the Qt thread has to wait out (the
+    top GIL holder in py-spy samples of prod, 2026-12-01). A batch normally
+    touches one to three rows."""
+    dirty = screen.dirty
+    if not dirty:
+        return
+    buffer, columns, n = screen.buffer, screen.columns, len(rows)
+    for y in list(dirty):
+        if 0 <= y < n:
+            rows[y] = _render_row(buffer[y], columns)
+    dirty.clear()
 
 
 # ── Content-change fingerprint (#248/#247) ──────────────────────────────────
@@ -379,17 +409,20 @@ def _content_fingerprint(lines: list[str]) -> str:
     animation normalized away. "" means the screen is entirely blank —
     nothing rendered yet (e.g. only a terminal-init escape sequence has been
     fed so far)."""
-    rows: list[str] = []
-    for line in lines:
-        stripped = line.rstrip()
-        if not stripped:
-            continue
-        stripped = _SPINNER_GLYPH_RE.sub("", stripped)
-        stripped = _ELAPSED_COUNTER_RE.sub("", stripped)
-        stripped = _TRAILING_DOTS_RE.sub("", stripped).rstrip()
-        if stripped:
-            rows.append(stripped)
-    return "\n".join(rows)
+    return "\n".join(row for row in map(_fingerprint_row, lines) if row)
+
+
+@functools.lru_cache(maxsize=4096)
+def _fingerprint_row(line: str) -> str:
+    """One row of `_content_fingerprint`. Cached: a batch changes a row or
+    two, and the three regex passes over every row of every pane on every
+    batch were the next cost after the render itself."""
+    stripped = line.rstrip()
+    if not stripped:
+        return ""
+    stripped = _SPINNER_GLYPH_RE.sub("", stripped)
+    stripped = _ELAPSED_COUNTER_RE.sub("", stripped)
+    return _TRAILING_DOTS_RE.sub("", stripped).rstrip()
 
 
 def _tree_kill(pid: int | None) -> None:
@@ -2825,6 +2858,7 @@ class PtySession(QObject):
             # Resize mutates the visible screen without a byte feed; invalidate
             # so the next reader preserves the existing resize semantics.
             self._display_cache_generation = -1
+            self.__dict__["_display_rows"] = None  # geometry changed: full render
             self._input_lines_cache = None
         if self._alive and self._proc is not None:
             try:
@@ -2979,7 +3013,29 @@ class PtySession(QObject):
         """Return memoized rows; caller must hold ``_screen_lock``."""
         generation = self._output_generation
         if self._display_cache_generation != generation:
-            self._display_lines_cache = tuple(_safe_screen_display(self.screen))
+            screen = self.screen
+            key = (id(screen), screen.lines, screen.columns)
+            state = self.__dict__
+            rows = state.get("_display_rows")
+            since_full = state.get("_display_since_full", _FULL_RENDER_EVERY)
+            if (
+                rows is None
+                or state.get("_display_rows_key") != key
+                or since_full >= _FULL_RENDER_EVERY
+            ):
+                # Whole screen: first use, a resize, or the periodic re-sync
+                # that bounds how long a row pyte failed to mark could stay
+                # stale.
+                rows = _safe_screen_display(screen)
+                screen.dirty.clear()
+                state["_display_rows_key"] = key
+                since_full = 0
+            else:
+                _render_rows_incremental(screen, rows)
+                since_full += 1
+            state["_display_rows"] = rows
+            state["_display_since_full"] = since_full
+            self._display_lines_cache = tuple(rows)
             self._display_cache_generation = generation
         return list(self._display_lines_cache)
 

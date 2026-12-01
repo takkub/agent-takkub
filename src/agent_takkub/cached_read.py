@@ -104,10 +104,16 @@ def read_cached(
     if hit is not None and not hit[3] and mono - hit[2] < _STAT_TTL_S:
         return hit[1]
     if (
-        stale_ok
-        and hit is not None
+        hit is not None
         and mono - hit[2] < _STALE_MAX_S
         and not getattr(_tls, "sync", 0)
+        and (
+            stale_ok
+            # The GUI's Qt thread never waits on a re-stat of a file it has
+            # already parsed (see `serve_stale_on_ui_thread`). A file written
+            # in the last moments (`hit[3]`) is still read for real.
+            or (_ui_thread_ident is not None and not hit[3] and _ui_thread_ident == _get_ident())
+        )
     ):
         # #1061: callers on the Qt main thread (status header -> profile_for)
         # still paid the expired-TTL `os.stat` (~1 s each on a wedged disk).
@@ -117,6 +123,32 @@ def read_cached(
         _revalidate_async(key, path_key, parse, missing, encoding)
         return hit[1]
     return _read_now(key, path_key, parse, missing, encoding, hit, mono)
+
+
+_ui_thread_ident: int | None = None
+_get_ident = threading.get_ident
+
+
+def serve_stale_on_ui_thread(enabled: bool = True) -> None:
+    """Call from the GUI process's Qt thread at startup.
+
+    From then on every `read_cached` made on that thread behaves as
+    `stale_ok`: past the TTL it returns the last parse and re-checks the file
+    on the shared pool, instead of doing the `os.stat` itself. That stat is
+    microseconds on an idle machine, but it was the second-largest source of
+    `main_thread_stall` on prod (35 stalls, 41 s in the 24 h to 2026-12-01):
+    while panes keep the disk and the other threads busy, the Qt thread waits
+    for the call and then for the GIL. Only the callers that were known to run
+    there had `stale_ok` (#1061); the settings/policy/quota reads on the same
+    timer ticks did not.
+
+    What a reader on that thread can miss: a change made by ANOTHER process is
+    seen one read later than before (still within `_STALE_MAX_S`). A change
+    made by this process calls `invalidate()` and is read at once, and
+    `sync_reads()` (spawn path) still forces a real read. Off by default, so
+    the CLI and tests are unaffected."""
+    global _ui_thread_ident
+    _ui_thread_ident = threading.get_ident() if enabled else None
 
 
 @contextmanager

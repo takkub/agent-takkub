@@ -1253,6 +1253,21 @@ def main(argv: list[str] | None = None) -> int:
     _check_cli_bin_present()
     _reconcile_inherited_pane_env()
     _log_instance_boot()
+    # UI stalls: the Qt thread waited a full Windows timer tick for the GIL
+    # after every small syscall — see gil_handoff.py for the measurements.
+    try:
+        from . import gil_handoff
+        from .orchestrator import _log_event as _log_gil_event
+
+        _log_gil_event("gil_handoff", **gil_handoff.apply())
+    except Exception as e:
+        _boot_log(f"[gil-handoff] not applied: {e!r}")
+    try:
+        from . import cached_read
+
+        cached_read.serve_stale_on_ui_thread()
+    except Exception as e:
+        _boot_log(f"[cached-read] ui-thread mode not applied: {e!r}")
     _bootstrap_prod_claude_profile()
     _load_custom_roles()
     _set_macos_app_name("agent-takkub")
