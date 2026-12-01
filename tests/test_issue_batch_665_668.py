@@ -103,11 +103,34 @@ class TestPluginSkillsMemo:
             ts - user_profile._PLUGIN_SKILLS_TTL_S - 1,
             val,
         )
+        # A skill appeared since the cached scan, so the expired entry is stale.
+        sdir = tmp_path / "skills" / "fresh"
+        sdir.mkdir(parents=True)
+        (sdir / "SKILL.md").write_text("---\nname: fresh\n---\n", encoding="utf-8")
         with patch.object(
             user_profile, "_extract_plugin_skills_uncached", return_value={"fresh"}
         ) as scan:
             assert user_profile._extract_plugin_skills(tmp_path) == {"fresh"}
         scan.assert_called_once()
+
+    def test_expired_entry_is_kept_without_reading_files_when_nothing_changed(
+        self, tmp_path, monkeypatch
+    ):
+        """Past the TTL every SKILL.md used to be opened and read again on the
+        Qt thread (0.8-2.8 s stalls). Unchanged files are only stat'ed now."""
+        user_profile._plugin_skills_cache.clear()
+        sdir = tmp_path / "skills" / "alpha"
+        sdir.mkdir(parents=True)
+        (sdir / "SKILL.md").write_text("---\nname: alpha\n---\n", encoding="utf-8")
+        first = user_profile._extract_plugin_skills(tmp_path)
+        key = str(tmp_path)
+        ts, val = user_profile._plugin_skills_cache[key]
+        user_profile._plugin_skills_cache[key] = (ts - user_profile._PLUGIN_SKILLS_TTL_S - 1, val)
+        with patch.object(user_profile, "_extract_plugin_skills_uncached") as scan:
+            assert user_profile._extract_plugin_skills(tmp_path) == first
+        scan.assert_not_called()
+        # ...and the entry is fresh again, so the next call does not even stat.
+        assert user_profile._plugin_skills_cache[key][0] > ts - 1
 
 
 # ── #667: busy_roles + ledger close on idle pane + dropped-queue file ──────

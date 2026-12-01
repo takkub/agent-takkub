@@ -1267,6 +1267,7 @@ def idle_reminder_text(task_file: str | None) -> str:
 # have probably been compacted out of usefulness and a fresh spawn is
 # the right call.
 _LAST_SESSION_FILE = RUNTIME_DIR / "last-session.json"
+_SNAPSHOT_IO_LOCK = threading.Lock()
 _LAST_SESSION_MAX_AGE_SEC = 60 * 60
 
 # #532: the comment above has always promised "at the moment of shutdown (or
@@ -15428,14 +15429,46 @@ class Orchestrator(
         return uuid_
 
     def write_session_snapshot(self) -> None:
-        """Persist the current snapshot to disk. Best-effort: any error
-        is swallowed so a disk hiccup never bubbles out of closeEvent or
-        the periodic save timer."""
+        """Persist the current snapshot to disk before returning (shutdown /
+        restart paths). Best-effort: any error is swallowed so a disk hiccup
+        never bubbles out of closeEvent."""
         try:
-            ensure_runtime()
-            _write_json_atomic(_LAST_SESSION_FILE, self.snapshot_state())
+            state = self.snapshot_state()
+            self._snapshot_seq = seq = getattr(self, "_snapshot_seq", 0) + 1
+            self._write_snapshot_state(seq, state)
         except OSError:
             pass
+
+    def write_session_snapshot_async(self) -> None:
+        """The 60 s save tick. The state is captured here on the Qt thread;
+        the disk write runs on the shared pool — on the Qt thread it stalled
+        the UI for 0.9-9.8 s when the disk was busy (5 `main_thread_stall`s in
+        the 30 days to 2026-12-01). An older state never lands on top of a
+        newer one: writes are ordered by `_snapshot_seq`."""
+        if os.environ.get("TAKKUB_SESSION_SNAPSHOT_SYNC", "").strip() not in ("", "0"):
+            self.write_session_snapshot()
+            return
+        try:
+            state = self.snapshot_state()
+        except Exception:
+            return
+        self._snapshot_seq = seq = getattr(self, "_snapshot_seq", 0) + 1
+
+        def _run() -> None:
+            try:
+                self._write_snapshot_state(seq, state)
+            except OSError:
+                pass
+
+        bg_pool.submit(_run)
+
+    def _write_snapshot_state(self, seq: int, state: dict) -> None:
+        with _SNAPSHOT_IO_LOCK:
+            if seq < getattr(self, "_snapshot_written_seq", 0):
+                return
+            ensure_runtime()
+            _write_json_atomic(_LAST_SESSION_FILE, state)
+            self._snapshot_written_seq = seq
 
     def restore_teammates(self) -> int:
         """Read the snapshot and re-spawn the recorded teammate panes.

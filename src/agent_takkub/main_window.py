@@ -497,7 +497,7 @@ class MainWindow(
         # time on a clean shutdown.
         self._session_save_timer = QTimer(self)
         self._session_save_timer.setInterval(60_000)
-        self._session_save_timer.timeout.connect(self.orch.write_session_snapshot)
+        self._session_save_timer.timeout.connect(self.orch.write_session_snapshot_async)
         self._session_save_timer.start()
 
         # Heartbeat for the dead-man watchdog in app.py._start_deadman_watchdog.

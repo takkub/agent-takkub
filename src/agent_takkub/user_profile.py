@@ -700,9 +700,53 @@ def _extract_plugin_skills(plugin_dir: Path) -> set[str]:
     hit = _plugin_skills_cache.get(cache_key)
     if hit is not None and time.monotonic() - hit[0] < _PLUGIN_SKILLS_TTL_S:
         return set(hit[1])
+    # Past the TTL the scan used to open and read every SKILL.md again on the
+    # Qt thread — 0.8-2.8 s, 9 `main_thread_stall`s in the 30 days to
+    # 2026-12-01. A stat of the same files says whether anything changed.
+    sig = _plugin_skills_signature(plugin_dir)
+    if hit is not None and _plugin_skills_sig.get(cache_key) == sig:
+        _plugin_skills_cache[cache_key] = (time.monotonic(), hit[1])
+        return set(hit[1])
     result = _extract_plugin_skills_uncached(plugin_dir)
     _plugin_skills_cache[cache_key] = (time.monotonic(), frozenset(result))
+    _plugin_skills_sig[cache_key] = sig
     return result
+
+
+_plugin_skills_sig: dict[str, tuple] = {}
+
+
+def _plugin_skills_signature(plugin_dir: Path) -> tuple:
+    """(path, mtime, size) of the manifest and every skill file the scan
+    would read, plus whether each skills dir exists. Stats only — the one file
+    opened is the manifest, to learn a custom skills path."""
+    from .skill_scan import _skill_files
+
+    rows: list[tuple] = []
+    dirs = [plugin_dir / "skills", plugin_dir / ".claude" / "skills"]
+    for manifest in (plugin_dir / ".claude-plugin" / "plugin.json", plugin_dir / "plugin.json"):
+        try:
+            st = manifest.stat()
+        except OSError:
+            rows.append((str(manifest), 0, -1))
+            continue
+        rows.append((str(manifest), st.st_mtime_ns, st.st_size))
+        try:
+            custom = json.loads(manifest.read_text(encoding="utf-8")).get("skills")
+        except Exception:
+            custom = None
+        if isinstance(custom, str) and custom.strip():
+            dirs.append(plugin_dir / custom.strip())
+    for sdir in dirs:
+        try:
+            files = _skill_files(sdir)
+            rows.append((str(sdir), sdir.is_dir(), len(files)))
+            for f in files:
+                st = f.stat()
+                rows.append((str(f), st.st_mtime_ns, st.st_size))
+        except OSError:
+            rows.append((str(sdir), None, -1))
+    return tuple(rows)
 
 
 def _extract_plugin_skills_uncached(plugin_dir: Path) -> set[str]:
