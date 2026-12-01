@@ -2082,6 +2082,11 @@ def _record_quota_ledger(provider: str, account: str, data: ProviderUsage) -> No
     catch-all policy as every adapter above: a ledger hiccup must never
     take down the usage poll.
     """
+    # `data` is None when the fetcher is a stand-in that returns nothing (a
+    # test's monkeypatch seen by a loop thread an earlier test left running —
+    # CI ubuntu, 2026-12-01). The promise above covers that shape too.
+    if data is None:
+        return
     if data.status not in (STATUS_ACTIVE, STATUS_STALE) or not usage_shared.auto_fetch_enabled():
         return
     try:
