@@ -136,7 +136,11 @@ def _rollout(root: Path, sid: str, cwd: str, started: float, mtime: float) -> No
 def test_codex_close_resolve_skips_sibling_session(tmp_path) -> None:
     from agent_takkub.codex_helper import resolve_newest_codex_session_for_cwd
 
-    now = time.time()
+    # Noon, not `time.time()`: rollouts are filed by start day and the walk is
+    # newest day first, so in the hour after midnight "started 3600 s ago" sat
+    # in yesterday's folder and the pre-#824 assertion below failed (CI red on
+    # all three OSes at 00:1x UTC, 2026-12-01).
+    now = datetime.fromtimestamp(time.time() - 86400).replace(hour=12, minute=0).timestamp()
     cwd = str(tmp_path / "repo")
     # backend's resumed conversation: started long ago, written most recently
     _rollout(tmp_path, "backend-sid", cwd, started=now - 3600, mtime=now)
