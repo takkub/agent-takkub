@@ -4,6 +4,23 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.2.69] - 2026-12-01
+
+Graft ที่ติดมากับ override เก่าถูกปิดจริง + prompt ของ Lead ไม่ซ้ำ 3 ก้อน
+
+### Fixed (แก้ไข)
+
+- **Graft ยังเปิดอยู่หลัง 2.2.67 ในเครื่องที่เคยปรับ MCP ของ role (#1077):** การ allow/deny ครั้งแรกของ role คัดลอกค่าเริ่มต้นตอนนั้น (ซึ่งมี graft) ลงไฟล์ override — เครื่องจริงจึงยังเปิด frontend พร้อม graft และยัง build graph ทุกโปรเจค · ตอนนี้ override รุ่นเก่า (version 1) ไม่นับ graft · สิทธิ์ที่ให้หลังจากนี้ด้วย `takkub mcp allow --role <role> graft` ถูกบันทึกเป็น version 2 และคงอยู่ · ไฟล์ override ไม่ถูกแก้จนกว่าจะมีการ allow/deny ครั้งถัดไป · ใครที่ตั้งใจเปิด graft ไว้ก่อนหน้านี้ต้องสั่ง allow อีกครั้ง
+
+### Changed (เปลี่ยน)
+
+- **prompt ของ Lead (claude) ไม่ซ้ำ 3 ก้อน** — พบจาก Lead บนเครื่องจริงที่เริ่มที่ 83–90k token:
+  - `CLAUDE.md` ของโปรเจคเองไม่ถูกฝังซ้ำ (Claude Code โหลดจาก cwd ให้อยู่แล้ว) — ซ้ำอยู่ 2,651 ถึง ~6,200 token ต่อ Lead · ไฟล์ยังอยู่ใน revision ของ policy การแก้ไฟล์จึงยังนับเป็น policy เปลี่ยน · provider อื่นที่ไม่โหลด `CLAUDE.md` เองยังได้รับเหมือนเดิม
+  - หัวข้อ "กฎสำหรับคนพัฒนาตัว cockpit (repo นี้เท่านั้น)" ไม่ถูกส่งให้ Lead ของโปรเจคอื่น (1,147 token)
+  - รายการ skill ที่เรียนรู้สำหรับ claude เหลือชื่อแยกหมวด เพราะคำอธิบายเต็มอยู่ในรายการ skill ของ Claude Code อยู่แล้ว (เช็คบนเครื่องจริง: 43 จาก 43 ตัว) — 2,873 → ~790 token ทั้ง Lead และ pane · provider อื่นได้รายการเต็มเหมือนเดิม
+  - วัดด้วยคำขอจริง (โปรเจคที่ไม่มี skill ที่เรียนรู้): คำขอแรกของ Lead 69,228 → 64,044 token
+  - ที่ยังไม่ได้ลด: ชุดกฎของ Lead เอง (~26k token) และตัว Claude Code (~28k) Lead จึงยังเริ่มราว 75–82k
+
 ## [v2.2.68] - 2026-12-01
 
 UI ค้างที่เกิดซ้ำ 2 จุดบน main thread (พบจาก `takkub ma`)

@@ -152,7 +152,7 @@ class TestSavePolicy:
         }
         pane_tools_policy.save_policy(payload)
         data = json.loads(policy_file.read_text(encoding="utf-8"))
-        assert data["version"] == 1
+        assert data["version"] == 2
         assert data["roles"]["qa"]["mcps"] == ["playwright"]
 
     def test_rejects_unknown_role(self, policy_file: Path) -> None:
@@ -647,3 +647,38 @@ class TestSaveInvalidatesReadCache:
         assert not policy_file.exists()
         assert pane_tools_policy.load_policy() == {}
         assert pane_tools_policy.effective_mcps("qa", frozenset({"x"})) == {"x"}
+
+
+class TestGraftInVersion1Override:
+    """#1077 follow-up: `allow_item`/`deny_item` seed a new override with the
+    built-in default of the day, so every override made before 2.2.67 lists
+    `graft` although nobody chose it — and that kept graft (and the graph
+    build for every project) on after the default dropped it (prod,
+    2026-12-01: `frontend: [graft, playwright]`)."""
+
+    def test_version_1_override_does_not_grant_graft(self, policy_file: Path) -> None:
+        policy_file.parent.mkdir(parents=True, exist_ok=True)
+        policy_file.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "roles": {"frontend": {"mcps": ["graft", "playwright"], "plugins": ["pordee"]}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert pane_tools_policy.load_policy()["frontend"] == {
+            "mcps": ["playwright"],
+            "plugins": ["pordee"],
+        }
+        assert pane_tools_policy.effective_mcps("frontend") == frozenset({"playwright"})
+
+    def test_graft_allowed_after_the_change_is_kept(self, policy_file: Path) -> None:
+        policy_file.parent.mkdir(parents=True, exist_ok=True)
+        policy_file.write_text(
+            json.dumps({"version": 1, "roles": {"frontend": {"mcps": ["graft"], "plugins": []}}}),
+            encoding="utf-8",
+        )
+        assert pane_tools_policy.allow_item("frontend", "mcps", "graft")
+        assert json.loads(policy_file.read_text(encoding="utf-8"))["version"] == 2
+        assert "graft" in pane_tools_policy.effective_mcps("frontend")

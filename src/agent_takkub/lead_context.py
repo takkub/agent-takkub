@@ -353,6 +353,21 @@ def _rewrite_docs_lead_refs(text: str, docs_lead_dir: str) -> str:
     return _DOCS_LEAD_REF_RE.sub(f"{docs_lead_dir}/", text)
 
 
+_COCKPIT_DEV_HEADING = "## กฎสำหรับคนพัฒนาตัว cockpit"
+
+
+def _without_cockpit_dev_section(text: str) -> str:
+    """Drop the cockpit CLAUDE.md section that is headed "this repo only":
+    release/CI rules for people developing the cockpit itself. Every other
+    project's Lead carried it too (1,147 tokens on a prod Lead, 2026-12-01)."""
+    start = text.find(_COCKPIT_DEV_HEADING)
+    if start < 0:
+        return text
+    ends = [e for e in (text.find("\n## ", start + 1), text.find("\n---", start + 1)) if e >= 0]
+    end = min(ends) if ends else len(text)
+    return text[:start].rstrip() + "\n" + text[end:]
+
+
 def _build_lead_context_text(
     project: str | None = None,
     post_compact_brief: str | None = None,
@@ -400,6 +415,10 @@ def _build_lead_context_text(
         return None
 
     base = cockpit_md.read_text(encoding="utf-8")
+    # Appended only after the cockpit-developer section is dropped (below):
+    # that section is the last one in CLAUDE.md, so anything added to the end
+    # of `base` before then would be cut with it.
+    _staged_docs_block = ""
     if ASSETS_ROOT != REPO_ROOT:
         # Installed build: CLAUDE.md's `docs/lead/...` cross-references only
         # resolve relative to a dev checkout's cwd. setup.py's _stage_assets
@@ -433,7 +452,9 @@ def _build_lead_context_text(
         # Read — so an installed Lead has one authoritative, absolute map of
         # every shipped doc up front.
         if _staged_docs:
-            base += "\n\n" + "\n".join(f"- `{_docs_lead_dir}/{_doc.name}`" for _doc in _staged_docs)
+            _staged_docs_block = "\n\n" + "\n".join(
+                f"- `{_docs_lead_dir}/{_doc.name}`" for _doc in _staged_docs
+            )
     if project is not None:
         data = load_projects()
         proj = (data.get("projects") or {}).get(project) or {}
@@ -458,6 +479,10 @@ def _build_lead_context_text(
             if _proj_root == REPO_ROOT.resolve():
                 cockpit_active = True
                 paths = []
+
+    if not cockpit_active:
+        base = _without_cockpit_dev_section(base)
+    base += _staged_docs_block
 
     header = f"active project: **{name}**" if name else "active project:"
     if paths:
@@ -850,7 +875,9 @@ User เปิด **Multi mode** — เมื่อ request มี **หลา�
         try:
             from .skill_learning.index import render as _render_learned_index
 
-            suffix += _render_learned_index(project, "lead", for_lead=True)
+            suffix += _render_learned_index(
+                project, "claude" if lead_is_claude else "lead", for_lead=True
+            )
         except Exception:
             _log_event("skill_learning_index_error", project=project, target="lead")
 

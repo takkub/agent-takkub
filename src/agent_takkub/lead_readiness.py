@@ -131,17 +131,24 @@ def _policy_block(facts: dict, *, embedded: bool = False) -> str:
     )
 
 
-def policy_docs_text(documents: dict) -> str:
+def policy_docs_text(documents: dict, *, claude_cwd: str | None = None) -> str:
     """The `## Required policy` sections. The rendered Lead context already
     opens with the cockpit CLAUDE.md (#854): it stays in the revision hash,
-    but is not repeated here."""
+    but is not repeated here.
+
+    *claude_cwd*: the directory a claude Lead runs in. Claude Code loads that
+    directory's CLAUDE.md itself, so embedding it too put the project's rules
+    in the prompt twice (2,651 tokens on one prod Lead, ~6,200 on another —
+    2026-12-01). It stays in the revision hash as well."""
     from .lead_context import ASSETS_ROOT
 
-    cockpit_md = str(ASSETS_ROOT / "CLAUDE.md")
+    skip = {str(ASSETS_ROOT / "CLAUDE.md")}
+    if claude_cwd:
+        skip.add(str(Path(claude_cwd) / "CLAUDE.md"))
     return "".join(
         f"\n## Required policy: {path}\n\n{text}\n"
         for path, text in documents.items()
-        if path != cockpit_md
+        if path not in skip
     )
 
 
@@ -177,7 +184,13 @@ def docs_for_system_prompt(path: str | Path) -> tuple[str, str]:
     revision, documents, facts = _sources(state["project"], state["cwd"])
     # #1028: the effective policy rides along, so an embedded prompt is the
     # whole delivery and `reason()` can count it as read.
-    return "\n\n" + _policy_block(facts, embedded=True) + policy_docs_text(documents), revision
+    native_cwd = state["cwd"] if state.get("provider") == "claude" else None
+    return (
+        "\n\n"
+        + _policy_block(facts, embedded=True)
+        + policy_docs_text(documents, claude_cwd=native_cwd),
+        revision,
+    )
 
 
 def mark_embedded(path: str | Path, revision: str) -> None:

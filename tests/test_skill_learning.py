@@ -614,6 +614,26 @@ def test_index_paths_per_provider_discovery():
     assert gemini.count("SKILL.md") == 2  # no native discovery → every path
 
 
+def test_claude_index_is_names_only():
+    """Claude Code lists every learned skill itself with its full description
+    (prod Lead 2026-12-01: 43 of 43), so the index repeated it — 2,873 tokens
+    on every turn. Names by category are all that list lacks."""
+    _land(
+        [
+            _create_intent(
+                name="proj-skill", description="Use when DESCRIPTION-ONLY-IN-FULL-INDEX"
+            ),
+            _create_intent(name="glob-skill", layer="global"),
+        ]
+    )
+    claude = index.render(NS, "claude")
+    assert "`proj-skill`" in claude and "`glob-skill` (global)" in claude
+    assert "DESCRIPTION-ONLY-IN-FULL-INDEX" not in claude
+    assert "[skill: <name>]" in claude
+    # Providers without that native list keep the description.
+    assert "DESCRIPTION-ONLY-IN-FULL-INDEX" in index.render(NS, "gemini")
+
+
 def test_lead_index_carries_last_run(_ready):
     s = settings.LearningSettings(min_worth=0)
     pipeline.on_done(_event(), runner=_fake_runner({"intents": [_create_intent()]}, []), settings=s)

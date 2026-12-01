@@ -96,6 +96,10 @@ def _validate_name(name: str) -> bool:
     return bool(re.match(r"^[a-z0-9][a-z0-9._-]*$", name, re.IGNORECASE))
 
 
+# 2 = written after graft left the built-in defaults (see `load_policy`).
+_POLICY_VERSION = 2
+
+
 def load_policy() -> dict[str, dict[str, list[str]]]:
     """Load role-specific MCP and plugin overrides from the V2 target.
 
@@ -116,6 +120,16 @@ def load_policy() -> dict[str, dict[str, list[str]]]:
     if not isinstance(roles, dict):
         _log.debug("load_policy: 'roles' key missing or not dict")
         return {}
+
+    # A version-1 file lists `graft` for a role only because the first
+    # allow/deny on that role copied the built-in default of the day into the
+    # override (`_default_role_entry`) — nobody chose it. 2.2.67 took graft
+    # out of the defaults (#1077) and such an override kept it on: prod
+    # 2026-12-01 still spawned frontend with graft and built every project's
+    # graph. A grant made since (`takkub mcp allow --role X graft`) is saved
+    # as version 2 and is kept.
+    version = data.get("version")
+    legacy = not isinstance(version, int) or isinstance(version, bool) or version < _POLICY_VERSION
 
     # Filter to known roles only; log if unrecognized role in file.
     out: dict[str, dict[str, list[str]]] = {}
@@ -140,6 +154,8 @@ def load_policy() -> dict[str, dict[str, list[str]]]:
         valid_plugins = [n for n in plugins if isinstance(n, str) and _validate_name(n)]
         if len(valid_mcps) != len(mcps) or len(valid_plugins) != len(plugins):
             _log.debug("load_policy: role %r has invalid name(s), filtering", role)
+        if legacy:
+            valid_mcps = [n for n in valid_mcps if n != "graft"]
 
         out[role] = {
             "mcps": valid_mcps,
@@ -232,7 +248,7 @@ def save_policy(policy: dict[str, dict[str, list[str]]]) -> bool:
                     return False
 
     payload = {
-        "version": 1,
+        "version": _POLICY_VERSION,
         "roles": policy,
     }
     try:

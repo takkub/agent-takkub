@@ -47,6 +47,29 @@ def render(project_ns: str, provider: str = "claude", *, for_lead: bool = False)
     groups: dict[str, list[store.SkillRecord]] = defaultdict(list)
     for r in recs:
         groups[r.category].append(r)
+    if provider == "claude":
+        # Claude Code lists every one of these itself, with the full
+        # description (measured on a prod Lead, 2026-12-01: 43 of 43 learned
+        # skills were also in its native skill list, and this index was
+        # 2,873 tokens re-read on every turn). Names by category are the only
+        # part that list does not have.
+        rows = [
+            f"**{cat}:** "
+            + ", ".join(
+                f"`{r.name}`" + ("" if r.layer == "project" else " (global)")
+                for r in sorted(groups[cat], key=lambda x: x.name)
+            )
+            for cat in sorted(groups)
+        ]
+        out = (
+            "\n\n---\n\n## 🧠 Skills ที่ทีมเรียนรู้จากงานจริง (Skill Learning)\n\n"
+            "อยู่ในรายการ skill ของคุณแล้ว (คำอธิบายเต็มอยู่ที่นั่น) — งานตรงกับตัวไหน ให้เปิดด้วย Skill tool "
+            "ก่อนลงมือ แล้ว **ใส่ `[skill: <name>]` ใน done note** ทุกตัวที่ทำตาม (ระบบใช้นับว่า skill "
+            "มีประโยชน์จริง; ตัวที่ไม่มีใครใช้จะถูก archive เอง)\n\n" + "\n".join(rows) + "\n"
+        )
+        if for_lead:
+            out += _last_run_line(project_ns)
+        return out
     lines: list[str] = []
     for cat in sorted(groups):
         lines.append(f"**{cat}**")

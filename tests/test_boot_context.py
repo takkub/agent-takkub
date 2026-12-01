@@ -139,7 +139,7 @@ def test_graft_caveats_never_enters_repo_controlled_ceiling(monkeypatch, tmp_pat
     policy_file = pane_tools_policy.path()
     policy_file.parent.mkdir(parents=True, exist_ok=True)
     policy_file.write_text(
-        '{"version": 1, "roles": {"frontend": {"mcps": ["graft"], "plugins": []}}}',
+        '{"version": 2, "roles": {"frontend": {"mcps": ["graft"], "plugins": []}}}',
         encoding="utf-8",
     )
 
