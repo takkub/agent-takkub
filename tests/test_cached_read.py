@@ -112,6 +112,28 @@ def test_invalidate(tmp_path) -> None:
     assert len(calls) == 3
 
 
+def test_read_that_started_before_an_invalidate_does_not_put_old_content_back(tmp_path) -> None:
+    """A background revalidation that had already read the file when a writer
+    replaced it and called `invalidate()` used to store the OLD content
+    afterwards; the next `stale_ok` reader was served it (CI ubuntu
+    2026-12-01: an account removed in Settings was still in the combo)."""
+    p = tmp_path / "registry.json"
+    p.write_text('["default", "work"]', encoding="utf-8")
+    key = (os.fspath(p), "tests.slow_parse")
+
+    def slow_parse(text: str):
+        # The writer lands while this read is between `open()` and the store.
+        p.write_text('["default"]', encoding="utf-8")
+        cached_read.invalidate(p)
+        return json.loads(text)
+
+    seen = cached_read._read_now(
+        key, os.fspath(p), slow_parse, None, "utf-8", None, time.monotonic()
+    )
+    assert seen == ["default", "work"]  # what that read saw — fine for its own caller
+    assert key not in cached_read._cache
+
+
 class TestStatTtl:
     """#658: a file whose last stat showed no recent write is served for
     `_STAT_TTL_S` without touching the filesystem — the main thread re-reads

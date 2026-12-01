@@ -69,6 +69,14 @@ _lock = threading.Lock()
 # (path, parser identity) -> (signature, parsed value, monotonic time of the
 # last stat that confirmed the signature, True when that stat saw a recent write)
 _cache: dict[tuple[str, str], tuple[tuple[int, int, int], Any, float, bool]] = {}
+# Bumped by `invalidate()`. A read that was already past its `open()` when a
+# writer replaced the file and invalidated used to store what it had read
+# afterwards — the old content, back in the cache as if confirmed, and the
+# next `stale_ok` reader was served it (removing an account left it in the
+# Settings combo; CI ubuntu 2026-12-01). A read only stores its result when
+# no invalidate happened since it started.
+_epoch = 0
+_path_epoch: dict[str, int] = {}
 
 
 def read_cached(
@@ -148,6 +156,8 @@ def _revalidate_async(key, path_key, parse, missing, encoding) -> None:
 
 
 def _read_now(key, path_key, parse, missing, encoding, hit, mono) -> Any:
+    with _lock:
+        started = (_epoch, _path_epoch.get(path_key, 0))
     try:
         st = os.stat(path_key)
     except FileNotFoundError:
@@ -160,24 +170,33 @@ def _read_now(key, path_key, parse, missing, encoding, hit, mono) -> Any:
     recent = abs(time.time() - st.st_mtime) < _RECENT_WRITE_S
     if not recent and hit is not None and hit[0] == sig:
         with _lock:
-            _cache[key] = (sig, hit[1], mono, False)
+            if started == (_epoch, _path_epoch.get(path_key, 0)):
+                _cache[key] = (sig, hit[1], mono, False)
         return hit[1]
     with open(path_key, encoding=encoding) as fh:
         text = fh.read()
     value = parse(text)
     with _lock:
-        if len(_cache) >= _MAX_ENTRIES:
-            _cache.clear()
-        _cache[key] = (sig, value, mono, recent)
+        if started == (_epoch, _path_epoch.get(path_key, 0)):
+            if len(_cache) >= _MAX_ENTRIES:
+                _cache.clear()
+            _cache[key] = (sig, value, mono, recent)
     return value
 
 
 def invalidate(path: Path | str | None = None) -> None:
     """Drop every parser entry for one path (or everything when path is None)."""
+    global _epoch
     with _lock:
         if path is None:
+            _epoch += 1
+            _path_epoch.clear()
             _cache.clear()
         else:
             path_key = os.fspath(path)
+            if len(_path_epoch) >= _MAX_ENTRIES:
+                _epoch += 1  # every in-flight read is discarded, then start over
+                _path_epoch.clear()
+            _path_epoch[path_key] = _path_epoch.get(path_key, 0) + 1
             for key in [key for key in _cache if key[0] == path_key]:
                 _cache.pop(key, None)
