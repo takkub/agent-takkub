@@ -856,16 +856,15 @@ def _forget_user_mcp_merged(name: str) -> None:
 # Policy rationale:
 #   - lead: orchestrator only — delegates code-reading + UI work, no direct
 #     browser/graft use.
-#   - qa: smoke + e2e tests need playwright/chrome-devtools, plus graft to
-#     navigate the codebase while writing/debugging tests.
-#   - critic: visual review reads shots, may inspect runtime DOM; plus graft
-#     for the code side of a review.
-#   - designer: visual review only — no code-reading MCP need, so no graft
-#     (matches the original playwright/chrome-devtools-only scope).
-#   - reviewer/frontend/backend/mobile/devops: code roles that read/navigate
-#     source get graft (2026-08-05, docs/audit/2026-08-05-graft-pilot.md);
-#     they work through the dev server/shell/psql directly for everything
-#     else, so no browser MCPs.
+#   - qa: smoke + e2e tests need playwright/chrome-devtools.
+#   - critic: visual review reads shots, may inspect runtime DOM.
+#   - designer: visual review only.
+#   - reviewer/frontend/backend/mobile/devops: no MCP by default. They had
+#     graft from 2026-08-05 to #1077 (2026-12-01): over 30 days it was called
+#     25 times in 15 of 1,810 code-navigating Claude sessions and 0 times in
+#     274 codex rollouts, while every pane paid its server process, ~900
+#     prompt tokens per turn and the graph build. It is opt-in now:
+#     `takkub mcp allow --role <role> graft` (a pane-tools.json override).
 #   - codex (the role slot, not the provider): provider-native pane, not a
 #     code-reading role itself — unchanged, no graft.
 #   - Gemini currently has no safe session-scoped MCP adapter (#103) and
@@ -877,16 +876,30 @@ def _forget_user_mcp_merged(name: str) -> None:
 # falling through to the master file.
 _ROLE_MCP_POLICY: dict[str, frozenset[str]] = {
     "lead": frozenset(),
-    "qa": frozenset({"playwright", "chrome-devtools", "graft"}),
-    "critic": frozenset({"playwright", "chrome-devtools", "graft"}),
+    "qa": frozenset({"playwright", "chrome-devtools"}),
+    "critic": frozenset({"playwright", "chrome-devtools"}),
     "designer": frozenset({"playwright", "chrome-devtools"}),
-    "reviewer": frozenset({"graft"}),
-    "frontend": frozenset({"graft"}),
-    "backend": frozenset({"graft"}),
-    "mobile": frozenset({"graft"}),
-    "devops": frozenset({"graft"}),
+    "reviewer": frozenset(),
+    "frontend": frozenset(),
+    "backend": frozenset(),
+    "mobile": frozenset(),
+    "devops": frozenset(),
     "codex": frozenset(),
 }
+
+
+def graft_granted_to_any_role() -> bool:
+    """True when at least one role's effective MCP policy contains `graft`
+    (a `pane-tools.json` override — no role has it by default since #1077).
+    The graph build, its staging mirror and the CLI auto-install only run
+    while this holds. Never raises."""
+    try:
+        from .roles import all_role_names
+
+        names = set(_ROLE_MCP_POLICY) | set(all_role_names())
+        return any("graft" in (role_mcp_allowlist(r) or ()) for r in names)
+    except Exception:
+        return False
 
 
 # #281: npx consults the npm registry on every launch to resolve a package

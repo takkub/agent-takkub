@@ -1651,3 +1651,20 @@ def _qt_session_app():
     timer_leak_msg = _qtimer_leak_failure_message(_leaked_timer_reports)
     if timer_leak_msg is not None:
         pytest.fail(timer_leak_msg, pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _stop_usage_poll_thread_after_test():
+    """`provider_usage.get_store()` starts a process-wide poll thread on first
+    use and nothing stopped it, so one test calling it left a live `provider-usage-loop` for the rest of the session. It then
+    polled through whatever a LATER test had monkeypatched and its exception
+    was charged to that test by the #344 check (CI ubuntu, 2026-12-01: a
+    patched fetcher returning None failed a worktree test)."""
+    yield
+    pu = sys.modules.get("agent_takkub.provider_usage")
+    if pu is None:
+        return
+    with pu._store_lock:
+        store, pu._store = pu._store, None
+    if store is not None:
+        store.stop()

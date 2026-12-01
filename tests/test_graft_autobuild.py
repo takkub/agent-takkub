@@ -49,6 +49,33 @@ def _isolated_projects(tmp_path, seed_projects):
     return seed_projects(tmp_path, {})
 
 
+@pytest.fixture(autouse=True)
+def _graft_granted(monkeypatch):
+    """#1077: nothing here runs unless a role is granted graft; these tests are
+    about what happens once one is."""
+    from agent_takkub import shared_dev_tools
+
+    monkeypatch.setattr(shared_dev_tools, "graft_granted_to_any_role", lambda: True)
+
+
+def test_nothing_is_built_or_installed_when_no_role_is_granted_graft(monkeypatch, tmp_path):
+    """#1077: with graft off for every role (the default) the boot sweep, the
+    per-project build, the post-done resync and the CLI auto-install all
+    return before doing anything."""
+    from agent_takkub import shared_dev_tools
+
+    monkeypatch.setattr(shared_dev_tools, "graft_granted_to_any_role", lambda: False)
+    started: list = []
+    monkeypatch.setattr(gab.threading, "Thread", lambda *a, **k: started.append(k) or _SyncThread())
+    monkeypatch.setattr(gab, "_graft_cli", lambda: "graft")
+    gab.install_cli_then_build_async()
+    gab.build_all_projects_async()
+    gab.ensure_project_graph_async("anything")
+    gab.resync_staging_only(str(tmp_path))
+    gab.schedule_rebuild_after_done(str(tmp_path))
+    assert started == []
+
+
 def _write_projects(handle, projects: dict) -> None:
     handle.write({"active": None, "projects": projects})
 

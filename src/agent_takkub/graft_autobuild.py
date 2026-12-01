@@ -225,7 +225,14 @@ _unresolvable_rels: dict[str, frozenset[str]] = {}
 
 
 def _skip_env() -> bool:
-    return os.environ.get("TAKKUB_SKIP_GRAFT_BUILD", "").strip() not in ("", "0")
+    """True when nothing here should run: the env switch, or (#1077) no role
+    is granted graft — building and re-staging a graph nobody can query cost
+    disk (878 MB over 47 stores measured) and main-thread stalls (#973)."""
+    if os.environ.get("TAKKUB_SKIP_GRAFT_BUILD", "").strip() not in ("", "0"):
+        return True
+    from .shared_dev_tools import graft_granted_to_any_role
+
+    return not graft_granted_to_any_role()
 
 
 def _graft_cli() -> str | None:

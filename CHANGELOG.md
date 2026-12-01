@@ -4,6 +4,22 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.2.67] - 2026-12-01
+
+Graft ปิดเป็นค่าเริ่มต้น (#1077) + เทส flaky จาก thread วัด usage ที่ค้าง
+
+### Changed (เปลี่ยน)
+
+- **`graft` ปิดสำหรับทุก role เป็นค่าเริ่มต้น (#1077):** 30 วันถูกเรียก 25 ครั้งใน 15 จาก 1,810 session ของ Claude ที่อ่านโค้ด และ 0 ครั้งใน 274 session ของ codex ขณะที่ทุก pane จ่าย process ของ MCP server, prompt ~1,200 token ต่อ turn (วัดจริง: ตัว server +500, ข้อความกำกับ +714 — backend 36,534→35,820), การ build graph ของทุกโปรเจค และการติดตั้ง CLI อัตโนมัติ · ตอนนี้ไม่มี role ไหนได้ graft และ build/sync/ติดตั้ง ไม่ทำงานจนกว่าจะเปิดให้ role ใด role หนึ่ง: `takkub mcp allow --role <role> graft` · graph ที่ build ไว้แล้วไม่ถูกลบ (`takkub prune` คืนพื้นที่ได้) · มีผลหลัง restart cockpit (ไฟล์ MCP ต่อ role ถูกสร้างใหม่ตอนบูต) · ทุก provider (claude/codex ใช้ policy เดียวกัน; agy/opencode/cursor ไม่เคยได้ graft ผ่านทางนี้) · ข้อจำกัด: ตัดสินจากการใช้งานและต้นทุน ไม่ได้ทดสอบเทียบคุณภาพคำตอบกับ Grep/Read
+
+### Fixed (แก้ไข)
+
+- **เทสล้มสุ่มบน CI จาก thread วัด usage ที่ค้าง:** `provider_usage.get_store()` เปิด thread วนวัด usage ครั้งแรกที่ถูกเรียกและไม่มีใครหยุด — ในชุดเทส thread นี้อยู่ต่อจนจบ session แล้วไปวิ่งผ่านของที่เทสอื่น patch ไว้ · ตอนนี้ชุดเทสหยุด thread หลังจบแต่ละเทส และการเขียน usage ledger ไม่ throw เมื่อ fetcher คืนค่าว่าง (ออกไปใน 2.2.66 แล้ว)
+
+### Docs
+
+- **รายการ skill ต่อ pane (7.7k token): วัดแล้ว ไม่เปลี่ยน** — ตัวแปรจำกัดขนาดของ Claude Code ตัดคำอธิบายของ skill ท้ายรายการทิ้งทั้งก้อน, กฎ deny ซ่อน skill ในตัว 15 ตัวไม่ได้, คำอธิบาย skill ที่เรียนรู้สั้นอยู่แล้ว — `docs/audit/2026-12-01-token-audit-1074-1077.md`
+
 ## [v2.2.66] - 2026-12-01
 
 prompt ที่ cockpit ต่อท้ายให้ทุก pane สั้นลง 43–53% — กฎครบทุกข้อ

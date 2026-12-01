@@ -68,6 +68,7 @@ You can pin a model per provider or per role in **Settings → Providers & Roles
 | ➕ | 2.2.49 | Docker compose stacks that a pane started are stopped when the work ends |
 | ➕ | 2.2.47 | `takkub mcp add <name> --url <URL>` for HTTP MCP servers |
 | ➕ | 2.2.35 · 2.2.45 | **🧭 PM** tab: one chat across all projects (`takkub pm summary / send`) |
+| ➖ | 2.2.67 | **`graft`** is off for every role by default (25 calls in 30 days, but a server process, prompt tokens and a graph build for every pane). Turn it back on per role: `takkub mcp allow --role backend graft`. |
 | ➖ | 2.2.61 | Default plugin set cut to `pordee` only. The others are still available to install. |
 | ➖ | 2.2.53 | **ccc** semantic search removed: 0 calls in 90 days, but it cost tokens in every pane |
 | ➖ | 2.2.53 | `takkub gemini` one-shot command removed |
@@ -107,7 +108,7 @@ agent-takkub                  # or double-click "Takkub Cockpit" on the Desktop
 
 - **Node.js ≥ 18** and **Python ≥ 3.11** already installed.
 - The installer creates its own Python runtime and Desktop launcher. It installs the Claude and Codex CLIs into your npm global prefix if they are missing, and reuses any provider CLIs you already have.
-- Optional **`graft`** code intelligence needs Node ≥ 20. Without it the cockpit works the same, minus the structural-search tools.
+- Optional **`graft`** code intelligence (off by default; `takkub mcp allow --role <role> graft`) needs Node ≥ 20. Without it the cockpit works the same, minus the structural-search tools.
 - From source, Docker/headless and the one-shot installer: [docs/INSTALL.md](https://github.com/takkub/agent-takkub/blob/main/docs/INSTALL.md)
 
 </details>

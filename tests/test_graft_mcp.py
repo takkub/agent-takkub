@@ -47,6 +47,18 @@ def _read(path: pathlib.Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@pytest.fixture
+def graft_granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1077: graft is opt-in. The templating/injection tests exercise what a
+    role gets once an operator grants it, so they grant it here."""
+    for role in ("qa", "critic"):
+        monkeypatch.setitem(
+            sdt._ROLE_MCP_POLICY, role, frozenset({"playwright", "chrome-devtools", "graft"})
+        )
+    for role in ("reviewer", "frontend", "backend", "mobile", "devops"):
+        monkeypatch.setitem(sdt._ROLE_MCP_POLICY, role, frozenset({"graft"}))
+
+
 class TestEnsureGraftMcp:
     def test_writes_fresh_file_when_missing(self, isolated_mcp_file: pathlib.Path) -> None:
         assert not isolated_mcp_file.exists()
@@ -178,23 +190,43 @@ class TestUserMcpNamedGraftCollision:
 
 
 class TestRoleMcpPolicyGraftCoverage:
-    _EXPECTED_GRAFT_ROLES = frozenset(
-        {"qa", "critic", "reviewer", "frontend", "backend", "mobile", "devops"}
+    _POLICY_ROLES = frozenset(
+        {
+            "lead",
+            "qa",
+            "critic",
+            "designer",
+            "reviewer",
+            "frontend",
+            "backend",
+            "mobile",
+            "devops",
+            "codex",
+        }
     )
-    _EXPECTED_NO_GRAFT_ROLES = frozenset({"lead", "designer", "codex"})
 
-    def test_expected_roles_have_graft(self) -> None:
-        for role in self._EXPECTED_GRAFT_ROLES:
-            assert "graft" in _ROLE_MCP_POLICY[role], f"{role} should have graft"
+    def test_no_role_gets_graft_by_default(self) -> None:
+        """#1077: 25 calls in 30 days against a server process, ~900 prompt
+        tokens per turn and a graph build for every pane — opt-in now."""
+        for role, mcps in _ROLE_MCP_POLICY.items():
+            assert "graft" not in mcps, f"{role} must not get graft by default"
 
-    def test_lead_designer_codex_never_get_graft(self) -> None:
-        for role in self._EXPECTED_NO_GRAFT_ROLES:
-            assert "graft" not in _ROLE_MCP_POLICY[role], f"{role} must not have graft"
+    def test_graft_is_granted_through_a_pane_tools_override(
+        self, isolated_mcp_file: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_takkub import pane_tools_policy
+
+        # `save_policy` regenerates the per-role variant files; not under test.
+        monkeypatch.setattr(sdt, "regen_role_variants", lambda *a, **k: None)
+        assert not sdt.graft_granted_to_any_role()
+        assert pane_tools_policy.allow_item("backend", "mcps", "graft")
+        assert "graft" in sdt.role_mcp_allowlist("backend")
+        assert sdt.graft_granted_to_any_role()
 
     def test_every_policy_role_accounted_for(self) -> None:
         # Guards against a role being silently added/removed from
         # _ROLE_MCP_POLICY without updating this test's expectations.
-        assert set(_ROLE_MCP_POLICY) == self._EXPECTED_GRAFT_ROLES | self._EXPECTED_NO_GRAFT_ROLES
+        assert set(_ROLE_MCP_POLICY) == self._POLICY_ROLES
 
 
 class TestCodexDenyByDefaultWithGraftPolicy:
@@ -221,7 +253,7 @@ class TestCodexDenyByDefaultWithGraftPolicy:
         for role in ("backend", "frontend", "mobile", "devops", "reviewer"):
             allowlist = role_mcp_allowlist(role)
             assert allowlist is not None, f"{role} lost its explicit MCP policy"
-            assert allowlist == frozenset({"graft"})
+            assert allowlist == frozenset()
 
 
 class TestRegisteredRoleNeverPassthrough:
@@ -280,6 +312,7 @@ class TestRegisteredRoleNeverPassthrough:
         assert shared_mcp_config_path_for_role("gemini") is None
 
 
+@pytest.mark.usefixtures("graft_granted")
 class TestGraftDirPerPaneTemplating:
     """#146 follow-up: graft's MCP args get a per-pane `--dir <external
     store>` templated in, mirroring the browser-profile precedent, so the
@@ -388,6 +421,7 @@ class TestGraftDirPerPaneTemplating:
         assert data["mcpServers"]["graft"]["args"].count("--dir") == 1
 
 
+@pytest.mark.usefixtures("graft_granted")
 class TestGraftInjectionGate:
     """H3 (2026-08-05 cross-OS audit): the graft MCP must never be injected
     into a pane whose store can only answer graceful-but-wrong empties —

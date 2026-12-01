@@ -2962,7 +2962,8 @@
       "imports": [
         "agent_takkub._win_console",
         "agent_takkub.config",
-        "agent_takkub.graft_store"
+        "agent_takkub.graft_store",
+        "agent_takkub.shared_dev_tools"
       ],
       "imported_by": [
         "agent_takkub.main_window",
@@ -2970,7 +2971,7 @@
         "agent_takkub.status_header"
       ],
       "fan_in": 3,
-      "fan_out": 3
+      "fan_out": 4
     },
     {
       "module": "agent_takkub.graft_store",
@@ -5475,6 +5476,7 @@
         "agent_takkub.core.capabilities.design_integrations",
         "agent_takkub.disk_usage",
         "agent_takkub.doctor",
+        "agent_takkub.graft_autobuild",
         "agent_takkub.lead_inbox",
         "agent_takkub.mcp_bridge",
         "agent_takkub.orchestrator",
@@ -5486,7 +5488,7 @@
         "agent_takkub.settings_window",
         "agent_takkub.spawn_engine"
       ],
-      "fan_in": 16,
+      "fan_in": 17,
       "fan_out": 6
     },
     {
