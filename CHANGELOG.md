@@ -4,6 +4,20 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.2.70] - 2026-12-02
+
+agent-browser เป็นเครื่องมือคลิกเทสตัวที่สอง ใช้คู่กับ Playwright MCP
+
+### Added (เพิ่ม)
+
+- **agent-browser สำหรับงานคลิกเทส** — CLI ของ vercel-labs ที่ขับ Chrome ผ่าน CDP · วัดเทียบกับ Playwright MCP 0.0.75 บนหน้าทดสอบเดียวกัน 19 ขั้น (Windows, headless, 3 รอบ): คลิกถูกเป้า 8/8 เท่ากัน, เวลา 3.7–4.9 วิ เทียบ 10.6–11.3 วิ, ข้อความที่คืน 49,989 เทียบ 92,795 ตัวอักษร · รันขนาน 4 ชุดเวลาใกล้กัน (13.6–18.1 เทียบ 14.6 วิ) · ยังไม่ได้วัดบน macOS และยังไม่ได้ให้ agent จริงขับ
+  - **cockpit ติดตั้งให้เอง:** ตอนบูตลง agent-browser 0.45.0 (pin เวอร์ชัน) ไว้ที่ `runtime/agent-browser/<version>` ใน background · ต้องมี `npm` ใน PATH · ใช้ Chrome ที่มีในเครื่อง ไม่โหลดเบราว์เซอร์เพิ่ม
+  - **ใครได้ใช้:** qa, critic, designer, frontend, mobile และ Lead ได้ `agent-browser` ใน PATH พร้อม `TAKKUB_AGENT_BROWSER=1` · role อื่นถูก pane guard ปฏิเสธแบบเดียวกับ `npx playwright` (guard เป็น hook ของ claude — provider อื่นมีแต่ข้อความกติกา เหมือน guard ข้ออื่น)
+  - **ไม่ชนกัน:** แต่ละ pane/shard มี session และเบราว์เซอร์ของตัวเอง · cockpit แต่ละตัว (dev/prod) แยก namespace · session ถูกปิดเมื่อ pane รายงานงานจบ และ daemon ปิดเองเมื่อว่าง 10 นาที
+  - **เงื่อนไขเลือกเครื่องมือ:** ใช้ agent-browser เป็นหลัก · ใช้ Playwright MCP เมื่อ (1) ตัวแปรไม่มีหรือคำสั่งพัง 2 ครั้ง (2) ต้องรันสคริปต์ Playwright หลายขั้นในคำสั่งเดียวหรือสอง browser context (3) ต้องคง login ใน browser profile ของ cockpit (4) ต้องใช้ Firefox/WebKit (5) agent-browser บอกว่าสำเร็จแต่หน้าไม่เปลี่ยน · ห้ามใช้สองตัวใน flow เดียว · ข้อความเดียวกันอยู่ใน role file ทั้ง 5 และ AGENTS.md ของ provider ที่ไม่ใช่ claude · ฉบับเต็ม `docs/lead/browser-tools.md`
+  - **เมื่อไม่พร้อม:** ไม่มี npm, ไม่มี Chrome หรือติดตั้งไม่สำเร็จ → ตัวแปรไม่ถูกตั้ง pane ใช้ Playwright MCP ตามเดิม · ผลการติดตั้งอยู่ใน event `agent_browser_init` · ปิดทั้งระบบด้วย `TAKKUB_AGENT_BROWSER=0` ตอนเปิด cockpit
+  - **ข้อควรรู้:** 0.45.0 ออกเมื่อ 2026-11-25 (7 วัน) เจ้าของรับความเสี่ยงเรื่องอายุรุ่นแล้ว · ยังไม่มีปุ่มใน Settings และยังไม่มีบรรทัดตรวจใน `takkub doctor`
+
 ## [v2.2.69] - 2026-12-01
 
 UI ค้างเมื่อ pane ทำงาน (3 ต้นเหตุ) + Graft ที่ติดมากับ override เก่าถูกปิดจริง + prompt ของ Lead ไม่ซ้ำ 3 ก้อน
