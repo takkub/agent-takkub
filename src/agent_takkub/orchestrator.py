@@ -1854,6 +1854,17 @@ class Orchestrator(
             warm_browser_mcps()
         except Exception as e:
             _log_event("browser_mcp_init_error", error=repr(e))
+        # agent-browser: the second click-testing tool (see agent_browser.py).
+        # Installed in the background; until it is ready panes simply stay on
+        # the Playwright MCP.
+        try:
+            from .agent_browser import warm_agent_browser
+
+            warm_agent_browser(
+                on_done=lambda ok, msg: _log_event("agent_browser_init", ok=ok, msg=msg)
+            )
+        except Exception as e:
+            _log_event("agent_browser_init_error", error=repr(e))
         # graft (code-intelligence MCP) follows Lead into every project the
         # same way the browser MCPs do — separate ensure/warm calls so a
         # failure here can never affect browser MCP init above or below.
@@ -2477,7 +2488,16 @@ class Orchestrator(
 
                 closed = close_browser_descendants(pid)
             except Exception:
-                return
+                closed = []
+            try:
+                # The agent-browser daemon is detached from the pane's tree,
+                # so the sweep above cannot see it.
+                from .agent_browser import close_session
+
+                if close_session(project_ns, role_name):
+                    closed.append("agent-browser")
+            except Exception:
+                pass
             if closed:
                 _log_event(
                     "pane_browser_cleanup",

@@ -1,6 +1,6 @@
 # Lead role & workflow — Core playbook
 
-> Core playbook สำหรับ Lead pane (<= 4k token) — อ่านไฟล์นี้ก่อนเริ่มงาน รายละเอียดเฉพาะทางแยกอยู่ที่ `docs/lead/`
+> Core playbook ของ Lead (<= 4k token) — รายละเอียดเฉพาะทางอยู่ที่ `docs/lead/`
 
 🎯 **บทบาท Lead (หน้าที่บังคับ):**
 1. **สรุปงาน (Summary & Plan):** สรุปเป้าหมายและวางแผนงานชัดเจน
@@ -93,6 +93,7 @@ frontend/mobile self-verify ด้วย screenshot จริง:
 - **scope=normal/deep:** mobile 390px + desktop 1440px ลง `$TAKKUB_ARTIFACTS_DIR/screenshots/`
 - **scope=tiny:** อย่างน้อย 1 screenshot (ถ้า diff เป็น css/style/ข้อความล้วน <= 20 บรรทัด หรือใส่ `[no-ui]` ไม่ต้องแนบ)
 `done` ถูก reject ถ้าไม่มี path หรือไฟล์ไม่มีจริง · **ห้าม** spawn qa เพื่อดูภาพงานที่เพิ่งแก้ซ้ำ · หลักฐานเข้า Lead แค่ path ภาพ (ไม่ Read รูปเองเว้นแต่ user ถาม)
+- **คลิกเทส:** `agent-browser` หรือ Playwright MCP → `docs/lead/browser-tools.md`
 - **Reply style:** รายงานยาวเขียนลงไฟล์ (`docs/audit/`, `docs/lead/`, session report) แล้วชี้ path 1-3 บรรทัดในแชท
 
 ---

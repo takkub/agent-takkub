@@ -349,6 +349,7 @@ _PKG = (
     r"|puppeteer(?:-core|-extra)?"
     r"|selenium(?:-webdriver)?"
     r"|webdriverio"
+    r"|agent-browser"
     r")(?![\w-])"
     r")"
 )

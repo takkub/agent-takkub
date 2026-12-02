@@ -1,6 +1,6 @@
 {
   "generated_by": "grimp 3.14",
-  "module_count": 380,
+  "module_count": 381,
   "modules": [
     {
       "module": "agent_takkub",
@@ -67,6 +67,7 @@
       "module": "agent_takkub._win_console",
       "imports": [],
       "imported_by": [
+        "agent_takkub.agent_browser",
         "agent_takkub.autoskills_installer",
         "agent_takkub.boot_flow",
         "agent_takkub.boot_flow_window",
@@ -122,7 +123,7 @@
         "agent_takkub.verify",
         "agent_takkub.worktree_manager"
       ],
-      "fan_in": 54,
+      "fan_in": 55,
       "fan_out": 0
     },
     {
@@ -143,6 +144,21 @@
       ],
       "fan_in": 3,
       "fan_out": 7
+    },
+    {
+      "module": "agent_takkub.agent_browser",
+      "imports": [
+        "agent_takkub._win_console",
+        "agent_takkub.browser_chrome",
+        "agent_takkub.config",
+        "agent_takkub.pane_guard"
+      ],
+      "imported_by": [
+        "agent_takkub.orchestrator",
+        "agent_takkub.spawn_engine"
+      ],
+      "fan_in": 2,
+      "fan_out": 4
     },
     {
       "module": "agent_takkub.agent_pane",
@@ -493,11 +509,12 @@
         "agent_takkub.pane_guard"
       ],
       "imported_by": [
+        "agent_takkub.agent_browser",
         "agent_takkub.cli_server",
         "agent_takkub.orchestrator",
         "agent_takkub.spawn_engine"
       ],
-      "fan_in": 3,
+      "fan_in": 4,
       "fan_out": 3
     },
     {
@@ -825,6 +842,7 @@
       ],
       "imported_by": [
         "agent_takkub.accounts_adapter",
+        "agent_takkub.agent_browser",
         "agent_takkub.agent_pane",
         "agent_takkub.app",
         "agent_takkub.auto_issue_signals",
@@ -956,7 +974,7 @@
         "agent_takkub.worktree_manager",
         "agent_takkub.worktree_reuse"
       ],
-      "fan_in": 131,
+      "fan_in": 132,
       "fan_out": 3
     },
     {
@@ -3549,6 +3567,7 @@
     {
       "module": "agent_takkub.orchestrator",
       "imports": [
+        "agent_takkub.agent_browser",
         "agent_takkub.agent_pane",
         "agent_takkub.backlog",
         "agent_takkub.bg_pool",
@@ -3632,7 +3651,7 @@
         "agent_takkub.user_actions"
       ],
       "fan_in": 6,
-      "fan_out": 73
+      "fan_out": 74
     },
     {
       "module": "agent_takkub.orchestrator_text",
@@ -3717,6 +3736,7 @@
         "agent_takkub.venv_integrity"
       ],
       "imported_by": [
+        "agent_takkub.agent_browser",
         "agent_takkub.browser_chrome",
         "agent_takkub.cli",
         "agent_takkub.cli_server",
@@ -3725,7 +3745,7 @@
         "agent_takkub.orchestrator_text",
         "agent_takkub.pipeline_executor"
       ],
-      "fan_in": 7,
+      "fan_in": 8,
       "fan_out": 9
     },
     {
@@ -5761,6 +5781,7 @@
       "module": "agent_takkub.spawn_engine",
       "imports": [
         "agent_takkub._pty_backend",
+        "agent_takkub.agent_browser",
         "agent_takkub.agent_pane",
         "agent_takkub.browser_chrome",
         "agent_takkub.claude_auth_config",
@@ -5821,7 +5842,7 @@
         "agent_takkub.remote.api"
       ],
       "fan_in": 3,
-      "fan_out": 54
+      "fan_out": 55
     },
     {
       "module": "agent_takkub.spawn_gate",

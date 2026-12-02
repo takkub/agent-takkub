@@ -1047,6 +1047,10 @@ def _isolate_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path):
     # during the suite.
     monkeypatch.setenv("TAKKUB_SKIP_MCP_WARM", "1")
     monkeypatch.setenv("TAKKUB_SKIP_NATIVE_CHROME", "1")
+    # A dev machine has agent-browser installed under runtime/: without the
+    # off switch a spawn test would get its env vars, and a done test would
+    # run the real binary. tests/test_agent_browser.py clears this itself.
+    monkeypatch.setenv("TAKKUB_AGENT_BROWSER", "0")
     monkeypatch.setenv("TAKKUB_SKIP_GRAFT_BUILD", "1")
     monkeypatch.setenv("TAKKUB_SKIP_ORPHAN_WORKTREE_PRUNE", "1")
     monkeypatch.setenv("TAKKUB_SKIP_AUTO_ISSUE_CAPTURE", "1")

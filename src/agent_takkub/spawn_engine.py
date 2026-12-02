@@ -31,6 +31,7 @@ from PyQt6.QtCore import QTimer
 
 from . import memory_prompt
 from ._pty_backend import SpawnTargetCorrupt
+from .agent_browser import apply_env as apply_agent_browser_env
 from .agent_pane import AgentPane
 from .browser_chrome import (
     NativeChromeManager,
@@ -3733,6 +3734,7 @@ class SpawnEngineMixin:
         env["TAKKUB_BASE_ROLE"] = base_role
         _stamp_subagent_fanout_env(env, int(_ps_initial.subagent_fanout or 0))
         apply_chrome_bin(env, base_role)
+        apply_agent_browser_env(env, base_role, role_name, project_ns)
         _account = _ps_initial.account_override or _account_for_spawn(project_ns, spec.name)
         _ps_initial.account_override = _account
         inject_user_profile_env(env, project_ns)
@@ -4570,6 +4572,7 @@ class SpawnEngineMixin:
         if role_name == LEAD.name:
             env["TAKKUB_LEAD_READINESS_FILE"] = _ps_initial.lead_readiness_file
         apply_chrome_bin(env, base_role)
+        apply_agent_browser_env(env, base_role, role_name, project_ns)
         # A pane moved to another Claude account after a usage limit runs on
         # that account (its own curated dir — never the project's).
         _claude_account = _ps_initial.account_override or _account_for_spawn(project_ns, CLAUDE)
