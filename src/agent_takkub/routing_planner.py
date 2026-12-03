@@ -595,10 +595,22 @@ _FAILURE_RULES: list[tuple[re.Pattern, str, str]] = [
 # pairing the old signature matcher read `password`/`auth` as a backend fault
 # and proposed sending backend to "fix" a working auth system — the field case
 # that produced this rule (2026-08-18, two qa panes, identical text).
+#
+# #1078: Thai has no word spaces, so a bare `รอ` / `ขอ` cue also matched inside
+# other words — `ตัวกรอง … สิทธิ์` ("filter … roles") turned a normal FAIL
+# report into "missing credential". The cue must be the word itself: not the
+# tail of a consonant cluster (กรอง ครอบ ตรอก), not the head of รอง/รอย/รอบ/รอด
+# or ของ/ขอบ (รอบัญชี / รอดู / ขอบัญชี stay cues).
+_TH_WAIT = r"(?<![กขคจตทปผพส])รอ(?!ง|ย|บ(?!ั)|ด(?![ูำ]))"
+_TH_ASK = r"ขอ(?!ง|บ(?!ั))"
+# A report that carries a test verdict of 2/5 or better DID run the flow —
+# whatever it found is a finding, never "could not run" (#1078).
+_RAN_VERDICT_RE = re.compile(r"verdict\s*[:=]?\s*[2-5]\s*/\s*5", re.IGNORECASE)
+
 _BLOCKED_RULES: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
-            r"(ไม่มี|ขาด|ยังไม่ได้รับ|ต้องขอ|ขอ(รับ)?|รอ)\s*"
+            rf"(ไม่มี|ขาด|ยังไม่ได้รับ|ต้องขอ|{_TH_ASK}(รับ)?|{_TH_WAIT})\s*"
             r"[^\n]{0,20}"
             r"(รหัสผ่าน|พาสเวิร์ด|บัญชี|สิทธิ|สิทธิ์|credential|password|api\s*key|"
             r"token|account|login|access|permission|licen[cs]e|โควต้า|quota)",
@@ -618,7 +630,7 @@ _BLOCKED_RULES: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(
-            r"(ไม่มี|ขาด|ยังไม่มี|ต้องใช้|รอ)\s*[^\n]{0,20}"
+            rf"(ไม่มี|ขาด|ยังไม่มี|ต้องใช้|{_TH_WAIT})\s*[^\n]{{0,20}}"
             r"(ข้อมูลทดสอบ|test\s+data|seed\s+data|sandbox|environment|ตัวอย่างข้อมูล)",
             re.IGNORECASE,
         ),
@@ -642,7 +654,7 @@ def classify_blocked(note: str) -> tuple[bool, str]:
     the absence cue is required rather than the noun alone (#296).
     """
     s = (note or "").strip()
-    if not s:
+    if not s or _RAN_VERDICT_RE.search(s):
         return False, ""
     for pattern, what in _BLOCKED_RULES:
         if pattern.search(s):

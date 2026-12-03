@@ -38,6 +38,7 @@ LEAD_ONLY_COMMANDS = frozenset(
     {
         "spawn",
         "assign",
+        "e2e",
         "subagent-done",
         "close",
         "close-all",
@@ -182,6 +183,7 @@ _WRITE_COMMANDS_REQUIRE_CONFIRMATION = frozenset(
         "progress",
         "issue",
         "assign",
+        "e2e",
         "goal",
         "close",
         "close-all",
@@ -755,6 +757,42 @@ def _resolve_text_or_file(
             f'or "-" (or {file_flag} -) to read from stdin'
         )
     return "", None
+
+
+def cmd_e2e(args: argparse.Namespace) -> dict:
+    """`takkub e2e "<what to test>"` — a real-user test of a screen or flow.
+
+    Builds the test task (target, personas, the real-user-ux-qa rule) and hands
+    it to `cmd_assign`, so every assign rule — team preset, backlog card,
+    scope, budget, provider — applies unchanged."""
+    what, err = _resolve_text_or_file(
+        getattr(args, "task", None),
+        getattr(args, "task_file", None),
+        positional_name="what to test",
+        file_flag="--task-file",
+        required=True,
+    )
+    if err:
+        return {"ok": False, "msg": err}
+    from .real_user_test import e2e_task
+
+    args.task = e2e_task(
+        what, url=getattr(args, "url", None), personas=getattr(args, "persona", None)
+    )
+    args.task_file = None
+    if (getattr(args, "role", "") or "").split("#", 1)[0].strip().lower() == "reviewer":
+        if getattr(args, "mode", None) in (None, "pane"):
+            args.mode = "e2e"
+    resp = cmd_assign(args)
+    if not resp.get("ok") and "team preset" in str(resp.get("msg", "")):
+        # Solo/pair presets have no tester pane: the Lead is the tester.
+        resp = {
+            **resp,
+            "msg": f"{resp.get('msg')}\n"
+            "→ preset นี้ไม่มี pane เทส: Lead เทสเองได้เลย — เปิด skill `real-user-ux-qa` "
+            f"แล้วทำตามใบงานนี้:\n{args.task}",
+        }
+    return resp
 
 
 def cmd_assign(args: argparse.Namespace) -> dict:

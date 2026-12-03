@@ -4,6 +4,29 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.2.71] - 2026-12-03
+
+เทสหน้าจอแบบผู้ใช้จริงเป็นกติกาของทุกโปรเจค · หน้าต่างเบราว์เซอร์ของ pane ไม่ค้างบนจออีก · รายงาน FAIL ไม่ถูกตีเป็น "ขาด credential"
+
+### Added (เพิ่ม)
+
+- **skill `real-user-ux-qa` ติดมากับ cockpit ทุกโปรเจค** — กติกาเทสหน้าจอแบบผู้ใช้: เดินงานจากหน้าแรกโดยใช้แค่สิ่งที่เห็นบนจอก่อนอ่านโค้ด, เลือก persona (มือใหม่ / คนรีบ / มือถือ 390px / คีย์บอร์ดอย่างเดียว / คนกรอกผิด), ทุก finding ต้องมีขั้นตอนทำซ้ำ ผลที่คาดกับผลที่เห็น ประเภท ระดับ ความมั่นใจ และ path หลักฐาน, ทำซ้ำได้ 2 ครั้งจึงนับว่ายืนยัน, ห้ามแต่งความรู้สึกผู้ใช้และต้องบอกว่าเป็น AI จำลอง, เทสเฉพาะ local/staging · cockpit คัดลอกลง global skill store เอง (`GLOBAL_SHIPPED_SKILLS`) จึงขึ้นในรายการ skill ของทุก pane ทุก provider · ปิดรายโปรเจคได้ด้วย `skills_exclude`
+- **แนบกติกานี้เข้าใบงานเอง** (`real_user_test.py`) — `assign` ที่เป็นงานเทสหน้าจอหรือ flow จะได้บล็อก `━━ REAL-USER TEST ━━` ต่อท้ายโดยไม่ต้องสั่ง · qa / critic / tester: ทุกงานเทสหน้าจอหรืองาน browser · frontend / mobile / designer: เฉพาะเมื่อการเทสคืองาน (ไม่แนบให้งาน implement ที่แค่ screenshot ยืนยันตอนจบ) · role ที่ไม่มีเบราว์เซอร์ไม่ถูกแนบ · ข้ามได้ด้วย `[no-real-user-test]` ในใบงาน
+- **`takkub e2e "<หน้า/flow ที่จะเทส>" [--url U] [--persona P]`** — ทางสั่งตรง = `assign --role reviewer --mode e2e` พร้อมใบงานเทสแบบผู้ใช้จริง รับ option เดียวกับ assign · preset "ทำเอง"/"คู่" (ไม่มี pane เทส) คืนใบงานให้ Lead เทสเอง
+- ไฟล์บทบาท qa / critic / frontend / mobile ชี้ไปที่ skill นี้
+
+### Fixed (แก้)
+
+- **#1079 หน้าต่าง Chrome ของ pane ค้างบนจอผู้ใช้** — ต้นเหตุคือ Playwright MCP และ chrome-devtools MCP ที่ cockpit เปิดให้ pane ไม่ได้ใส่ `--headless` จึงเปิดหน้าต่างจริง (agent-browser เป็น headless อยู่แล้ว) · ตอนนี้ทั้งสองตัวรัน headless เป็นค่าเริ่มต้นทุก provider · ต้องการเห็นหน้าต่าง หรือต้อง login ด้วยมือใน profile ของ cockpit → เปิด cockpit ด้วย `TAKKUB_BROWSER_HEADED=1`
+  - **session ที่ pane ตั้งชื่อเองไม่ถูกปิด:** pane ใช้ `agent-browser --session adm/cust/…` สำหรับหลายบัญชี แต่ cockpit ปิดเฉพาะ session ชื่อของ pane ตอนจบงาน · ตอนนี้แต่ละ pane มี namespace ของตัวเอง และจบงานปิดทุก session ใน namespace นั้น (`close --all`) · ผลพลอยได้: สอง pane ที่ตั้งชื่อ session ซ้ำกันไม่ใช้เบราว์เซอร์ร่วมกันอีก
+  - session ที่ไม่ถูกใช้ปิดเองใน 5 นาที (เดิม 10)
+  - กติกาในไฟล์บทบาทและ AGENTS.md ของ provider อื่น: จบ flow ไหนปิดเบราว์เซอร์ของ flow นั้นทันที, หนึ่ง session ต่อ flow, `--session` เพิ่มเฉพาะเมื่อต้อง login สองบัญชีพร้อมกัน, Playwright MCP อยู่แท็บเดียวและ `browser_close` เมื่อจบ flow
+  - ยังไม่ได้ทำ: เพดานจำนวน session ต่อ pane และการเตือนเมื่อเกิน · macOS ยังไม่ได้วัดจริง (ใช้ flag เดียวกัน)
+- **#1078 รายงาน FAIL ของ qa ถูกส่งเป็น `[qa BLOCKED]` "ขาด credential" และส่งซ้ำ 2 ครั้ง** — สามจุด:
+  - ตัวจับ blocker ภาษาไทยจับ `รอ` ในคำว่า "ตัวก**รอ**ง … สิทธิ์" และ `ขอ` ใน "**ขอ**ง token" · ตอนนี้ต้องเป็นคำนั้นจริง (ไม่ใช่ส่วนของ กรอง/รอง/รอบ/รอย/ของ/ขอบ) และรายงานที่มี `verdict 2/5` ขึ้นไปถือว่างานรันแล้ว ไม่ใช่ blocker
+  - notice `[role BLOCKED]` ไม่ถูกนับว่าส่งถึง Lead แล้ว จึงถูกส่งซ้ำหลัง 120 วิ
+  - โน้ตบรรทัดเดียวที่คั่นด้วย `·` และไม่มี `:` หลังหัวข้อ (`· EVIDENCE report <path>`) ถูกติดป้าย "missing EVIDENCE"
+
 ## [v2.2.70] - 2026-12-02
 
 agent-browser เป็นเครื่องมือคลิกเทสตัวที่สอง ใช้คู่กับ Playwright MCP

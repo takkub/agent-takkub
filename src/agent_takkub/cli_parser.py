@@ -21,9 +21,40 @@ def _add_spawn(sub: Any, c: ModuleType) -> None:
 
 
 def _add_assign(sub: Any, c: ModuleType) -> None:
+    _add_assign_like(sub, c, "assign")
+    # `takkub e2e "<what to test>"`: the same options as assign, sent to the
+    # browser-test slot with the real-user test rule attached.
+    _add_assign_like(sub, c, "e2e")
 
-    sa = sub.add_parser("assign", help="spawn (if needed) and send a task")
-    sa.add_argument("--role", required=True)
+
+def _add_assign_like(sub: Any, c: ModuleType, name: str) -> None:
+    is_e2e = name == "e2e"
+    sa = sub.add_parser(
+        name,
+        help=(
+            "test a screen or user flow as a real user: spawns the browser-test pane "
+            "with the real-user-ux-qa skill (shortcut for assign --role reviewer --mode e2e)"
+            if is_e2e
+            else "spawn (if needed) and send a task"
+        ),
+    )
+    if is_e2e:
+        sa.add_argument(
+            "--role",
+            default="reviewer",
+            help="role to send the test to (default: reviewer in e2e mode = the qa slot)",
+        )
+        sa.add_argument("--url", default=None, help="page to start from (local or staging)")
+        sa.add_argument(
+            "--persona",
+            action="append",
+            default=None,
+            metavar="NAME",
+            help="persona to test as (repeatable): first-timer, hurried, mobile, keyboard, "
+            "mistakes. Omit to let the tester pick.",
+        )
+    else:
+        sa.add_argument("--role", required=True)
     sa.add_argument("--cwd", default=None)
     sa.add_argument(
         "--scope",
@@ -248,7 +279,7 @@ def _add_assign(sub: Any, c: ModuleType) -> None:
         "assign's row under '### N. <feature>' in runtime/tasks/<project>/"
         "INDEX.md. Omit for 'งานทั่วไป' (general work).",
     )
-    sa.set_defaults(func=c.cmd_assign)
+    sa.set_defaults(func=c.cmd_e2e if is_e2e else c.cmd_assign)
 
 
 def _add_restart(sub: Any, c: ModuleType) -> None:

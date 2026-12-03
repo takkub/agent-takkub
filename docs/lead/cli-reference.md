@@ -16,6 +16,7 @@ takkub kill --role <role> [--pid N]                    # (#430, lead) ฆ่า 
 takkub spawn-service --name <n> -- <cmd> [args]         # (#429, ทุก role) start service ให้อยู่รอด `done`/`close` — cockpit spawn นอก job/tree ของ pane (Windows DETACHED+BREAKAWAY_FROM_JOB / POSIX setsid) · log runtime/services/<project>/<n>.log · `--list` ดู · lead หยุดด้วย `takkub service-stop --name <n>` · ⚠️ git-bash/WSL: MSYS แปลง arg ที่ขึ้นต้น `/` เป็น Windows path (`/c` → `C:/Program Files/Git/c`) ทำ args เพี้ยน (#645) — ใช้ `--cmd-file <file>` (1 บรรทัด 1 argv) หรือ `MSYS_NO_PATHCONV=1`
 takkub wait --cancel                                   # (lead) เลิกรอ waiter ที่ค้างอยู่ของ project นี้ ไม่ต้องรู้ wait_id (#249); `close-all` ก็เก็บให้อัตโนมัติ
 takkub assign --role frontend "<task>"                 # spawn (ถ้ายังไม่เปิด) + ส่ง task
+takkub e2e "<หน้า/flow ที่จะเทส>" [--url U] [--persona P]...  # เทสแบบผู้ใช้จริง = assign --role reviewer --mode e2e พร้อมกฎ skill `real-user-ux-qa` (รับ option เดียวกับ assign) · งานเทสหน้าจอที่ assign ปกติก็ถูกแนบกฎนี้ให้เอง · preset ทำเอง/คู่ = คืนใบงานให้ Lead เทสเอง
 takkub assign --role reviewer --mode subagent "<scan>" # native child ของ provider เดียวกับ Lead; ไม่เปิด pane/ไม่ใช่ model-diversity
 takkub subagent-done --role reviewer "<summary>"        # child ปิดงานเข้า ledger/inbox/wait (คำสั่งอยู่ใน task capsule)
 takkub assign --role backend --cwd <path> "<task>"     # override role-aware default cwd

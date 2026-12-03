@@ -1,6 +1,6 @@
 {
   "generated_by": "grimp 3.14",
-  "module_count": 381,
+  "module_count": 382,
   "modules": [
     {
       "module": "agent_takkub",
@@ -638,6 +638,7 @@
         "agent_takkub.provider_state",
         "agent_takkub.provider_usage",
         "agent_takkub.qa_gate",
+        "agent_takkub.real_user_test",
         "agent_takkub.release",
         "agent_takkub.removed_providers",
         "agent_takkub.report_builder",
@@ -662,7 +663,7 @@
         "agent_takkub.__main__"
       ],
       "fan_in": 1,
-      "fan_out": 66
+      "fan_out": 67
     },
     {
       "module": "agent_takkub.cli_parser",
@@ -3618,6 +3619,7 @@
         "agent_takkub.provider_state",
         "agent_takkub.pty_session",
         "agent_takkub.ram_report",
+        "agent_takkub.real_user_test",
         "agent_takkub.removed_providers",
         "agent_takkub.resource_governor",
         "agent_takkub.response_language",
@@ -3651,7 +3653,7 @@
         "agent_takkub.user_actions"
       ],
       "fan_in": 6,
-      "fan_out": 74
+      "fan_out": 75
     },
     {
       "module": "agent_takkub.orchestrator_text",
@@ -4467,6 +4469,18 @@
       "imported_by": [
         "agent_takkub.orchestrator",
         "agent_takkub.status_header"
+      ],
+      "fan_in": 2,
+      "fan_out": 1
+    },
+    {
+      "module": "agent_takkub.real_user_test",
+      "imports": [
+        "agent_takkub.shard_fanout"
+      ],
+      "imported_by": [
+        "agent_takkub.cli",
+        "agent_takkub.orchestrator"
       ],
       "fan_in": 2,
       "fan_out": 1
@@ -5486,9 +5500,10 @@
         "agent_takkub.cli",
         "agent_takkub.cli_server",
         "agent_takkub.orchestrator",
+        "agent_takkub.real_user_test",
         "agent_takkub.spawn_engine"
       ],
-      "fan_in": 4,
+      "fan_in": 5,
       "fan_out": 4
     },
     {

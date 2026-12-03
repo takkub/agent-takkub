@@ -412,7 +412,11 @@ _PANE_CANCEL_NOTICE_RE = re.compile(
 )
 # (#680) every `[role done]` / `[role FAILED]` tag ANYWHERE in a delivered
 # body (a combined digest carries several) — feeds `_mark_done_notices_delivered`.
-_DONE_NOTICE_TAG_RE = re.compile(r"\[([\w][\w#-]*)\s+(?:done|FAILED|CANCELLED)\]", re.IGNORECASE)
+# #1078: BLOCKED belongs here too — without it a delivered `[role BLOCKED]`
+# notice never cleared `_done_unread` and was re-sent 120 s later.
+_DONE_NOTICE_TAG_RE = re.compile(
+    r"\[([\w][\w#-]*)\s+(?:done|FAILED|BLOCKED|CANCELLED)\]", re.IGNORECASE
+)
 # #703: the shape a done report takes once `_flush_lead_digest` has rendered
 # it — `_format_digest_item` prints "• [HH:MM:SS · 3s ago][backend] done:
 # …" and `format_digest_fact_line` prints "• [stamp][qa] PASS [ref #641] ·

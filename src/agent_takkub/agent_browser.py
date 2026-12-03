@@ -16,9 +16,12 @@ What the cockpit owns:
   isolated session per pane/shard, a namespace per cockpit instance (dev and
   prod never share a daemon), the system Chrome as the browser, and
   ``TAKKUB_AGENT_BROWSER=1`` as the "it is ready" signal the role prose keys on.
-* **Cleanup** — the pane's session is closed when its task is reported, with
-  a 10 min idle timeout as the backstop (the daemon is detached, so the
-  process-tree sweep in `browser_chrome.close_browser_descendants` misses it).
+* **Cleanup** — every session the pane opened (its own and any `--session
+  <name>` it added) is closed when its task is reported: each pane has its own
+  namespace, so `close --all` there reaches exactly that pane's browsers
+  (#1079). A 5 min idle timeout per session is the backstop (the daemon is
+  detached, so the process-tree sweep in
+  `browser_chrome.close_browser_descendants` misses it).
 
 Nothing here raises: when npm, Chrome or the install is missing the variable
 stays unset and panes keep using the Playwright MCP exactly as before.
@@ -52,7 +55,8 @@ AGENT_BROWSER_VERSION = "0.45.0"
 READY_ENV = "TAKKUB_AGENT_BROWSER"
 _INSTALL_TIMEOUT_S = 300
 _CLOSE_TIMEOUT_S = 20
-_IDLE_TIMEOUT_MS = "600000"
+_CLOSE_ALL_TIMEOUT_S = 90
+_IDLE_TIMEOUT_MS = "300000"
 _MARKER = ".takkub-installed"
 
 # Roles handed the tool. The Lead is included because the solo/pair team
@@ -68,7 +72,13 @@ RULE_TEXT = (
     "`agent-browser` CLI the cockpit installed for this pane (its own headless browser per "
     "pane/shard, so shards may use it): `agent-browser open <url>` → `snapshot -i` (add "
     '`-s "<css>"` on big pages) → `click @e3` / `fill @e4 "text"` / `wait --text "..."` → '
-    "`screenshot <path>` → `close` when done. Use the Playwright MCP instead when: (1) the "
+    "`screenshot <path>`. **Close what you finished (#1079):** run `agent-browser close` as "
+    "soon as a flow is done, not at the end of the task; keep one session per flow and open "
+    "the next page in it; add `--session <name>` only when two accounts must be signed in at "
+    "the same time, and close each when that flow ends. With the Playwright MCP stay in the "
+    "one tab, open no extra window or context from `browser_run_code` unless the flow needs "
+    "two users, and call `browser_close` when the flow ends. "
+    "Use the Playwright MCP instead when: (1) the "
     "variable is unset or `agent-browser` fails twice — never install either tool yourself; "
     "(2) one call must run a multi-step Playwright script or two browser contexts "
     "(`browser_run_code`); (3) a login must persist in the cockpit-managed browser profile; "
@@ -210,6 +220,16 @@ def namespace() -> str:
     return f"takkub-{digest}"
 
 
+def pane_namespace(project_ns: str | None, role_name: str) -> str:
+    """One namespace per pane (#1079). A pane may add `--session <name>` for a
+    second signed-in user; with a namespace shared by the whole cockpit those
+    extra sessions could not be told apart from another pane's, so they were
+    never closed at task end and two panes using the same name shared a
+    browser. Hashed, so the daemon's socket path stays short on macOS."""
+    raw = f"{config.DATA_HOME}|{session_name(project_ns, role_name)}"
+    return "takkub-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
 def apply_env(env: dict[str, str], base_role: str, role_name: str, project_ns: str | None) -> None:
     """Hand a browser-role pane (or the Lead) the installed tool. No-op for
     every other role and whenever the tool is not ready — an unset
@@ -227,7 +247,7 @@ def apply_env(env: dict[str, str], base_role: str, role_name: str, project_ns: s
     env["PATH"] = str(bin_dir()) + os.pathsep + env.get("PATH", "")
     env["AGENT_BROWSER_EXECUTABLE_PATH"] = chrome
     env["AGENT_BROWSER_SESSION"] = session_name(project_ns, role_name)
-    env["AGENT_BROWSER_NAMESPACE"] = namespace()
+    env["AGENT_BROWSER_NAMESPACE"] = pane_namespace(project_ns, role_name)
     env["AGENT_BROWSER_IDLE_TIMEOUT_MS"] = _IDLE_TIMEOUT_MS
     artifacts = env.get("TAKKUB_ARTIFACTS_DIR", "").strip()
     if artifacts:
@@ -236,20 +256,23 @@ def apply_env(env: dict[str, str], base_role: str, role_name: str, project_ns: s
 
 
 def close_session(project_ns: str | None, role_name: str) -> bool:
-    """Close this pane's agent-browser session if it has one. Blocking (a
-    short subprocess) — call off the Qt thread. Never raises."""
+    """Close every agent-browser session this pane has open — its own and any
+    `--session <name>` it added (#1079). Blocking (short subprocesses) — call
+    off the Qt thread. Never raises."""
     if not enabled() or not is_ready():
         return False
     env = dict(os.environ)
     env["AGENT_BROWSER_SESSION"] = session_name(project_ns, role_name)
-    env["AGENT_BROWSER_NAMESPACE"] = namespace()
+    env["AGENT_BROWSER_NAMESPACE"] = pane_namespace(project_ns, role_name)
     try:
-        # `session list` first: `close` on a session that was never opened
-        # would start a daemon just to stop it.
+        # `session list` first: `close` with nothing open would start a
+        # daemon just to stop it.
         code, out = _run([str(binary_path()), "session", "list"], timeout=_CLOSE_TIMEOUT_S, env=env)
-        if code != 0 or env["AGENT_BROWSER_SESSION"] not in out.split():
+        if code != 0 or "Active sessions" not in out:
             return False
-        code, _ = _run([str(binary_path()), "close"], timeout=_CLOSE_TIMEOUT_S, env=env)
+        code, _ = _run(
+            [str(binary_path()), "close", "--all"], timeout=_CLOSE_ALL_TIMEOUT_S, env=env
+        )
         return code == 0
     except Exception:
         return False

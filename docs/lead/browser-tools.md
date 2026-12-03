@@ -16,6 +16,15 @@ Source of truth for the short rule in the role files: `agent_browser.RULE_TEXT`.
 | Firefox or WebKit is required | Playwright MCP |
 | An `agent-browser` action reported success but the page did not change | Repeat that step with the Playwright MCP and say so in the done note |
 
+How to test (not which tool): the shipped skill `real-user-ux-qa` is in every project's skill list —
+walk the flow as a user before reading code, pick personas, report findings with steps and evidence.
+The cockpit adds the rule to the task by itself when a screen or flow test goes to a role with a
+browser (`real_user_test.py`: any such test for qa/critic/tester; for frontend/mobile/designer only
+when testing is the task). `takkub e2e "<what to test>" [--url U] [--persona P]` sends one directly.
+`[no-real-user-test]` in the task skips it.
+
+Close a browser as soon as its flow is done, not at the end of the task; one session per flow.
+
 Never drive one flow with both: they are separate browsers and share no cookies or page state.
 Never install either tool from a pane. `mb` is unchanged.
 
@@ -44,9 +53,14 @@ about 24,000 characters, the scoped one a few hundred.
   `DATA_HOME/runtime/agent-browser/<version>` in the background at boot. Needs `npm` on PATH.
 - Uses the Chrome already on the machine (`AGENT_BROWSER_EXECUTABLE_PATH`). With no Chrome the
   variable stays unset and panes use the Playwright MCP.
-- Gives each pane its own session (`<project>-<role>`, shard `qa#2` → `...-qa-2`) and each cockpit
-  instance its own namespace, so panes and dev/prod cockpits never share a browser.
-- Closes the pane's session when the task is reported; the daemon also exits after 10 idle minutes.
+- Gives each pane its own session (`<project>-<role>`, shard `qa#2` → `...-qa-2`) inside its own
+  namespace, so panes and dev/prod cockpits never share a browser, even when two panes add a
+  `--session` with the same name.
+- Closes every session the pane opened (its own and any `--session <name>` it added) when the task
+  is reported; a session left idle for 5 minutes also closes by itself (#1079).
+- Runs both browser MCPs headless (`--headless`), so no Chrome window lands on the desktop
+  (#1079). To watch the windows, or to sign in by hand in the cockpit-managed profile, start the
+  cockpit with `TAKKUB_BROWSER_HEADED=1`. agent-browser is always headless.
 - Denies `agent-browser` to every other role in the claude pane guard, the same as `npx playwright`.
 - Off switch: start the cockpit with `TAKKUB_AGENT_BROWSER=0`.
 

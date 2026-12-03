@@ -118,7 +118,10 @@ def _has_section_content(
         b_post = r"\b" if is_ascii else r"(?![a-zA-Z0-9])"
         head_pattern = (
             rf"(?:(?:^|[\r\n;])\s*(?:#+\s*|[-*]\s*)?{b_pre}{re.escape(syn)}{b_post}(?:\s*\([^)]*\))?\s*(?::|\s*-|\n|$)"
-            rf"|{b_pre}{re.escape(syn)}{b_post}(?:\s*\([^)]*\))?\s*:)"
+            rf"|{b_pre}{re.escape(syn)}{b_post}(?:\s*\([^)]*\))?\s*:"
+            # #1078: one-line notes join sections with "·" and often drop the
+            # colon ("· EVIDENCE report <path>") — that is still a section head.
+            rf"|[·•|]\s*{b_pre}{re.escape(syn)}{b_post})"
         )
         match = re.search(head_pattern, note, re.I)
         if not match:

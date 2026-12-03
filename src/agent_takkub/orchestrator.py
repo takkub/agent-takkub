@@ -3597,6 +3597,17 @@ class Orchestrator(
                 task = f"{task}\n\n{_fl_block}"
         except Exception:
             _log_event("fix_loop_brief_error", role=role_name, project=role_check_project_ns)
+        # A test of a screen or user flow follows the shipped real-user-ux-qa
+        # skill whether or not the Lead asked for it (see real_user_test.py).
+        try:
+            from . import real_user_test
+
+            _rut_task = real_user_test.with_block(_split_shard(role_name)[0], task)
+            if _rut_task != task:
+                task = _rut_task
+                _log_event("real_user_test_attached", role=role_name, project=role_check_project_ns)
+        except Exception:
+            _log_event("real_user_test_error", role=role_name, project=role_check_project_ns)
 
         # #585 metric: record scope_assigned and scope_override in events.log (audit only)
         _log_event(

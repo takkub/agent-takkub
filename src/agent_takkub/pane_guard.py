@@ -915,6 +915,7 @@ SCOPE_TINY_DENY_TEXT = "งานนี้ถูกตีเป็นงาน�
 #: work, and had to write every spec to a file to dodge the guard.
 _TAKKUB_TEXT_SUBCOMMANDS = (
     "assign",
+    "e2e",
     "send",
     "done",
     "progress",

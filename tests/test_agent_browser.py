@@ -96,9 +96,9 @@ def test_ready_pane_gets_isolated_session(monkeypatch, tmp_path) -> None:
     assert env[agent_browser.READY_ENV] == "1"
     assert env["PATH"].split(os.pathsep) == [str(agent_browser.bin_dir()), "/usr/bin"]
     assert env["AGENT_BROWSER_SESSION"] == "shop-qa-3"
-    assert env["AGENT_BROWSER_NAMESPACE"] == agent_browser.namespace()
+    assert env["AGENT_BROWSER_NAMESPACE"] == agent_browser.pane_namespace("shop", "qa#3")
     assert env["AGENT_BROWSER_EXECUTABLE_PATH"] == "/opt/chrome"
-    assert env["AGENT_BROWSER_IDLE_TIMEOUT_MS"] == "600000"
+    assert env["AGENT_BROWSER_IDLE_TIMEOUT_MS"] == "300000"
     assert env["AGENT_BROWSER_SCREENSHOT_DIR"] == str(tmp_path / "art" / "screenshots")
 
 
@@ -163,12 +163,15 @@ def test_close_session_only_closes_a_session_that_exists(monkeypatch) -> None:
     _make_ready(monkeypatch)
     calls: list[list[str]] = []
 
+    listing = ["No active sessions\n"]
+
     def fake_run(argv, *, timeout, env=None):
         calls.append(argv[1:])
-        return 0, "Active sessions:\n  shop-qa\n"
+        return 0, listing[0]
 
     monkeypatch.setattr(agent_browser, "_run", fake_run)
     assert agent_browser.close_session("shop", "frontend") is False
     assert calls == [["session", "list"]]
+    listing[0] = "Active sessions:\n  shop-qa\n"
     assert agent_browser.close_session("shop", "qa") is True
-    assert calls[-1] == ["close"]
+    assert calls[-1] == ["close", "--all"]

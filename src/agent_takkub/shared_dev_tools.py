@@ -377,6 +377,19 @@ _OUTPUT_DIR_FLAG: dict[str, str] = {
     "playwright": "--output-dir",
 }
 
+# #1079: both browser MCPs open a visible window unless told otherwise, and
+# both take the same `--headless` flag. Panes run headless by default; start
+# the cockpit with TAKKUB_BROWSER_HEADED=1 to watch the windows (needed when a
+# person has to sign in by hand in the cockpit-managed profile).
+_HEADLESS_FLAG = "--headless"
+HEADED_ENV = "TAKKUB_BROWSER_HEADED"
+
+
+def browser_windows_visible(environ: dict[str, str] | None = None) -> bool:
+    env = os.environ if environ is None else environ
+    return env.get(HEADED_ENV, "").strip().lower() in ("1", "true", "on", "yes")
+
+
 # Chromium "singleton" guard files live at the root of a user-data-dir and are
 # what raise "profile is already in use / locked". A hard-killed shard (cockpit
 # force-restart, watchdog os._exit, ConPTY freeze kill) leaves them behind; on
@@ -541,6 +554,10 @@ def browser_profile_mcp_config_path(
             _log.warning("browser_profile_mcp_config_path: could not create %s: %s", profile_dir, e)
         _clear_stale_singleton_locks(profile_dir)
         new_args = [*args, flag, str(profile_dir)]
+        # #1079: no window on the user's desktop. A long QA task left eight
+        # Chrome windows open at once; nothing a pane checks needs to be seen.
+        if not browser_windows_visible() and _HEADLESS_FLAG not in new_args:
+            new_args.append(_HEADLESS_FLAG)
 
         out_flag = _OUTPUT_DIR_FLAG.get(name)
         if out_flag and out_flag not in args:  # idempotent — already templated
