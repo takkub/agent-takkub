@@ -169,7 +169,11 @@ class TestAdmissionRereadsEditedFile:
         waiting.on_admitted(fake_token)
 
         # #585: budget block is prepended before dispatch — compare the body.
-        assert extract_task_body(captured["task"]) == "run e2e suite unedited"
+        # An e2e task for qa also gets the real-user test rule appended, once.
+        from agent_takkub import real_user_test
+
+        body = extract_task_body(captured["task"])
+        assert body == f"run e2e suite unedited\n\n{real_user_test.BLOCK}"
 
 
 class TestCancelQueuedResourceTask:
