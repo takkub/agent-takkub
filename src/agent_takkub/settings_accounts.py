@@ -147,7 +147,7 @@ class _AddAccountDialog(cockpit_theme.CockpitDialog):
         lay.addWidget(self._home_preview)
         self.name_edit.textChanged.connect(self._refresh_home_preview)
 
-        # Plain text-link toggle (no glyph — IBM Plex has no ▸/▾ code points,
+        # Plain text-link toggle (no glyph — Inter has no ▸/▾ code points,
         # they tofu; see settings_window's nav-icon note) and deliberately NOT
         # button-styled so the one gold CTA below stays the obvious action.
         self._adv_toggle = QPushButton("แสดงตัวเลือกขั้นสูง…", self)
@@ -235,6 +235,88 @@ class _AddAccountDialog(cockpit_theme.CockpitDialog):
         )
 
 
+def _add_account_web(parent: QWidget | None, provider: str) -> tuple | None:
+    """HTML twin of `_AddAccountDialog` (flag TAKKUB_WEB_DIALOGS). Returns the same
+    ``(name, config_dir, share_sessions)`` as `_AddAccountDialog.values()`, ``()`` when
+    cancelled, or ``None`` when the web host is off/failed (caller opens the Qt dialog).
+    The advanced options are always visible here (no fold toggle)."""
+    from . import dialog_web
+
+    if not dialog_web.enabled():
+        return None
+    try:
+        home_var = "CODEX_HOME" if provider == "codex" else "CLAUDE_CONFIG_DIR"
+        schema = {
+            "title": f"เพิ่มบัญชี {provider}",
+            "width": 520,
+            "blocks": [
+                {
+                    "type": "field",
+                    "id": "name",
+                    "label": "ชื่อบัญชี",
+                    "placeholder": "เช่น work, office, personal",
+                    "hint": "บ้านของบัญชีจะถูกสร้างให้อัตโนมัติเมื่อตั้งชื่อ",
+                },
+                {
+                    "type": "field",
+                    "id": "dir",
+                    "label": "ใช้โฟลเดอร์ที่มีอยู่ (ไม่บังคับ)",
+                    "placeholder": "ว่างไว้ = สร้างโฟลเดอร์ใหม่ให้อัตโนมัติ",
+                    "mono": True,
+                    "browse": "browse",
+                    "hint": f"โฟลเดอร์ config ที่เคย login ไว้ — จะกลายเป็น {home_var} ของ pane ที่ใช้บัญชีนี้",
+                },
+                {
+                    "type": "segmented",
+                    "id": "share",
+                    "label": "แชร์ session/plugins กับบัญชี default (สลับเฉพาะการ login)",
+                    "options": [["1", "แชร์ (แนะนำ)"], ["0", "แยกทั้งหมด"]],
+                    "value": "1",
+                },
+            ],
+            "buttons": [
+                {"id": "cancel", "text": "ยกเลิก", "kind": ""},
+                {"id": "create", "text": "สร้างบัญชี", "kind": "primary"},
+            ],
+            "default": "create",
+            "cancel": "cancel",
+        }
+
+        def _on_action(dlg, name: str, _args: dict) -> None:
+            if name != "browse":
+                return
+            from PyQt6.QtWidgets import QFileDialog
+
+            d = QFileDialog.getExistingDirectory(dlg, "เลือกโฟลเดอร์ config ของบัญชี")
+            if d:
+                import json
+
+                dlg._js(
+                    "(function(){var e=document.querySelector('[data-f=\"dir\"]');"
+                    f"e.value={json.dumps(d)};"
+                    "e.dispatchEvent(new Event('input',{bubbles:true}));})()"
+                )
+
+        dlg = dialog_web.WebDialog(parent, schema, on_action=_on_action)
+        btn, vals = dlg.run(parent)
+        failed = dlg.failed
+        dlg.deleteLater()
+        if failed:
+            return None
+        if btn != "create":
+            return ()
+        return (
+            str(vals.get("name", "")).strip(),
+            str(vals.get("dir", "")).strip(),
+            str(vals.get("share", "1")) != "0",
+        )
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("web add-account dialog failed; using Qt")
+        return None
+
+
 # Open login windows, kept alive here rather than by a Qt parent (see
 # `_LoginPaneDialog`). Cleared as each one is destroyed.
 _open_login_dialogs: set[_LoginPaneDialog] = set()
@@ -249,7 +331,7 @@ def _close_login_dialogs_on_quit() -> None:
             pass
 
 
-class _LoginPaneDialog(QDialog):
+class _LoginPaneDialog(cockpit_theme.CockpitDialog):
     """A real provider pane (TerminalWidget + PtySession) scoped to ONE
     account's home, so `claude` / `codex login` writes the credential exactly
     where that account's panes will read it.
@@ -513,7 +595,7 @@ class AccountsSettingsMixin:
                 f"color: {cockpit_theme.NEUTRAL_CHIP_TEXT}; "
                 f"background: {cockpit_theme.NEUTRAL_CHIP_BG}; "
                 f"border: 1px solid {cockpit_theme.NEUTRAL_CHIP_BORDER}; "
-                "border-radius: 999px; padding: 1px 8px;"
+                "border-radius: 9px; padding: 1px 8px;"
             )
             plan_chip.setToolTip(
                 account.login.plan_note or "แผนการใช้งานของบัญชีนี้ (อ่านจาก credential ของ provider)"
@@ -579,10 +661,15 @@ class AccountsSettingsMixin:
     # ──────────────────────────────────────────────────────────
 
     def _on_accounts_add_clicked(self, provider: str) -> None:
-        dlg = _AddAccountDialog(self, provider)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        name, config_dir, share = dlg.values()
+        values = _add_account_web(self, provider)  # None = flag off / host failed → Qt
+        if values is None:
+            dlg = _AddAccountDialog(self, provider)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            values = dlg.values()
+        elif values == ():
+            return  # cancelled in the HTML dialog
+        name, config_dir, share = values
         if not name:
             return
         try:
@@ -600,12 +687,32 @@ class AccountsSettingsMixin:
         self._accounts_reload_shared_state()
 
     def _on_accounts_remove_clicked(self, account: accounts_adapter.AccountInfo) -> None:
-        box = cockpit_theme.themed_message_box(self)
-        box.setWindowTitle("ลบบัญชี")
         detail = f"\nโฟลเดอร์ข้อมูล ({account.config_dir}) จะยังอยู่ ไม่ถูกลบ" if account.config_dir else ""
-        box.setText(f"เอาบัญชี '{account.name}' ออกจากรายการ?{detail}")
-        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
-        if box.exec() != QMessageBox.StandardButton.Yes:
+        text = f"เอาบัญชี '{account.name}' ออกจากรายการ?{detail}"
+        answer = None
+        from . import dialog_web
+
+        if dialog_web.enabled():
+            try:
+                dialog_web.confirm_verb("ลบบัญชี")
+                answer = dialog_web.message_box(
+                    self,
+                    "warning",
+                    "ลบบัญชี",
+                    text,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                )
+            except Exception:
+                answer = None  # host failed → original Qt box below
+        if answer is None:
+            box = cockpit_theme.themed_message_box(self)
+            box.setWindowTitle("ลบบัญชี")
+            box.setText(text)
+            box.setStandardButtons(
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+            )
+            answer = box.exec()
+        if answer != QMessageBox.StandardButton.Yes:
             return
         try:
             accounts_adapter.remove_account(account)

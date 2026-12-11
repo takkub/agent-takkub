@@ -79,7 +79,6 @@ def test_section_docs_exist_and_not_deleted():
         "provider-substitution.md",
         "report-publish.md",
         "noise-audit.md",
-        "vault.md",
         "multi-project.md",
         "effort-and-scanning.md",
         "anti-patterns.md",

@@ -53,23 +53,6 @@ class CategoryMeasurement:
 # tests/test_boot_context_ceiling.py's own docstring for the incident.
 # Reported for visibility, excluded from the ceiling-ratchet sum.
 #
-# `graft_caveats` joined this set 2026-09-07 (#516 follow-up): whether a
-# role gets it is decided by `shared_dev_tools.role_mcp_allowlist`, which
-# merges the built-in `_ROLE_MCP_POLICY` default with a per-machine
-# operator override at `SETTINGS_HOME/pane-tools.json` (`takkub mcp
-# allow|deny --role`). That file is real mutable operator config, not repo
-# content — a machine that has denied/granted graft for a role makes this
-# module's report disagree with a machine that hasn't, even on the exact
-# same commit. Confirmed live: this machine's real `pane-tools.json` denies
-# graft to frontend/backend/mobile (so `doctor --boot-context` never shows
-# it), while `tests/test_boot_context_ceiling.py` runs under conftest's
-# autouse `_isolate_runtime` (which points `SETTINGS_HOME`/`PANE_TOOLS_
-# POLICY_FILE` at an empty tmp dir for every test — a correct, load-bearing
-# isolation, not something to work around here) and so always falls back to
-# the built-in policy, which grants graft to those three roles — a fixed
-# +631 tok gap between `doctor` and the test that has nothing to do with
-# the repo. Same shape as `learned_notes` above: measured and reported,
-# never gated.
 DYNAMIC_STATE_CATEGORIES = frozenset(
     {
         "learned_notes",
@@ -77,7 +60,6 @@ DYNAMIC_STATE_CATEGORIES = frozenset(
         "project_memory_pointer",
         "native_project_memory",
         "native_project_memory_LEAD",
-        "graft_caveats",
         # #516 follow-up: whatever the operator has personally installed
         # under CLAUDE_CONFIG_DIR/skills — per-machine, not repo content.
         "native_skill_catalog",
@@ -122,7 +104,7 @@ def measure_role_appendix(base_role: str, project_ns: str) -> list[CategoryMeasu
 
     Calls the SAME leaf functions production spawn uses (agent_role_dir,
     role_memory.*, skill_policy.render_skill_appendix, the BIG_FILE_GUARD /
-    STALE_FILE_GUARD / GRAFT_TOOL_CAVEATS constants, permission_gates) — only
+    STALE_FILE_GUARD constants, permission_gates) — only
     the sequencing is duplicated, not the content logic, so this tracks real
     behaviour rather than a hand-written template.
     """
@@ -130,14 +112,12 @@ def measure_role_appendix(base_role: str, project_ns: str) -> list[CategoryMeasu
     from .config import agent_role_dir, default_cwd_for_role, lead_cwd, role_needs_stale_file_guard
     from .lead_context import (
         BIG_FILE_GUARD,
-        GRAFT_TOOL_CAVEATS,
         STALE_FILE_GUARD,
         _allowed_project_roots,
     )
     from .orchestrator_text import _resolve_project_memory
     from .permission_gates import render_claude_gate_appendix
     from .provider_spec import PROVIDER_REGISTRY
-    from .shared_dev_tools import role_mcp_allowlist
 
     out: list[CategoryMeasurement] = []
 
@@ -207,13 +187,6 @@ def measure_role_appendix(base_role: str, project_ns: str) -> list[CategoryMeasu
     if role_needs_stale_file_guard(base_role):
         guard_text += STALE_FILE_GUARD
     out.append(_cat("guards_fixed", guard_text))
-
-    try:
-        granted = role_mcp_allowlist(base_role) or frozenset()
-    except Exception:
-        granted = frozenset()
-    if "graft" in granted:
-        out.append(_cat("graft_caveats", GRAFT_TOOL_CAVEATS))
 
     try:
         gate_appendix = render_claude_gate_appendix(spawn_cwd)

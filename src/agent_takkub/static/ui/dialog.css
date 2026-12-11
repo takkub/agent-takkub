@@ -1,0 +1,48 @@
+html,body{height:auto;overflow:hidden;background:transparent}
+#root{display:block}
+.dlg{background:var(--panel);border:1px solid var(--bd2);overflow:hidden;display:flex;flex-direction:column}
+.dlg-h{height:48px;padding:0 14px 0 18px;border-bottom:1px solid var(--bd);display:flex;align-items:center;gap:10px;cursor:default;user-select:none}
+.dlg-h .h2{flex:1;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dlg-b{padding:16px 18px;display:flex;flex-direction:column;gap:12px;overflow:auto;max-height:560px}
+.dlg-b p{white-space:pre-wrap;word-break:break-word;line-height:1.55}
+.dlg-f{padding:12px 18px;border-top:1px solid var(--bd);display:flex;align-items:center;gap:8px}
+.dlg-f .note{flex:1;font-size:12px;color:var(--tx3)}
+.dlg-ic{width:30px;height:30px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--info);background:var(--info-bg)}
+.dlg-ic.warn{color:var(--warn);background:var(--warn-bg)}.dlg-ic.err{color:var(--err);background:var(--err-bg)}.dlg-ic.info{color:var(--info);background:var(--info-bg)}.dlg-ic.ok{color:var(--ok);background:var(--ok-bg)}
+.b:focus-visible,.in:focus-visible,input:focus-visible{outline:0;border:2px solid var(--sel,#8AB4FF);padding-left:12px}
+input.in{width:100%}
+.rdo{cursor:pointer;display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;background:var(--panel2);border:1px solid var(--bd);border-radius:10px;padding:12px;color:var(--tx)}
+.rdo.on{border-color:var(--sel,#8AB4FF);background:var(--selbg,#1C2637)}
+.rdo .dot{width:16px;height:16px;border-radius:8px;border:1px solid var(--bdc,#6A6A75);flex:none;margin-top:2px;display:flex;align-items:center;justify-content:center}
+.rdo.on .dot{border-color:var(--sel,#8AB4FF)}.rdo.on .dot::after{content:'';width:8px;height:8px;border-radius:4px;background:var(--sel,#8AB4FF)}
+.row2{display:flex;align-items:center;gap:12px;min-height:40px;border-top:1px solid var(--bd);padding:8px 0}
+.row2:first-child{border-top:0}
+.row2 .nm{width:130px;font-weight:600;flex:none}.row2 .dt2{flex:1;color:var(--tx2);word-break:break-word}
+.st-ok{color:var(--ok)}.st-warn{color:var(--warn)}.st-err{color:var(--err)}
+.pr{display:flex;align-items:center;gap:12px}.pr .bar{flex:1}
+.b.dlg-d{color:var(--err);border-color:var(--err)}
+
+.chk{display:inline-flex;align-items:center;gap:9px;cursor:pointer;background:transparent;border:0;color:var(--tx);padding:2px 0;text-align:left}
+.chk.off{color:var(--tx3);cursor:default}
+.tn-warn{color:var(--warn)}.tn-err{color:var(--err)}.tn-mute{color:var(--tx3);font-size:12px}
+input.in:disabled{opacity:1;color:var(--tx3);background:var(--panel2);border-color:var(--bd)}
+.sg button:disabled{cursor:default;opacity:.6}
+
+.dlg-b.two{flex-direction:row;gap:16px;max-height:640px;align-items:flex-start}
+.dlg-b.two .colL{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
+.dlg-b.two .colR{width:340px;flex:none;display:flex;flex-direction:column;gap:12px;position:sticky;top:0}
+.cc{background:var(--panel2);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.cc.dim{opacity:.62}
+.cch{gap:8px;align-items:baseline}.cch .gap{flex:1}.cdir{color:var(--tx2)}
+.chs{display:flex;flex-wrap:wrap;gap:6px}
+.chp{cursor:pointer;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 11px;border-radius:14px;border:1px solid var(--bdc);background:var(--input);color:var(--tx);font:inherit;font-size:12px}
+.chp small{font-size:11px;color:var(--tx3)}
+.chp.none{border-style:dashed;color:var(--tx3)}
+.chp.on{border-color:var(--sel,#8AB4FF);background:var(--selbg,#1C2637)}.chp.on small{color:var(--tx2)}
+.chp:focus-visible{outline:0;border:2px solid var(--sel,#8AB4FF);padding:0 10px}
+.cdot{width:10px;height:10px;border-radius:5px;flex:none;display:inline-block}
+.tree{background:var(--input);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;white-space:pre;overflow:auto;max-height:240px;line-height:1.55}
+.tree .td{color:var(--sel,#8AB4FF)}.tree .tc{color:var(--tx3)}
+textarea.in{display:block;height:auto;width:100%;padding:9px 11px;resize:vertical;font:inherit;line-height:1.5;white-space:pre-wrap}
+textarea.in.mo{font-family:'JetBrains Mono',monospace;font-size:12px}
+textarea.in:focus-visible{outline:0;border:2px solid var(--sel,#8AB4FF);padding:8px 10px}

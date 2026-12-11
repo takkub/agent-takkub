@@ -1,0 +1,35 @@
+/* Office 3D view — lives inside #slot, themed by ui.css tokens. */
+#slot{position:relative}
+#office{position:absolute;inset:0;overflow:hidden;border-radius:inherit}
+#office[hidden]{display:none}
+#office .o3-stage,#office canvas{position:absolute;inset:0;display:block}
+#office .o3-dock{position:absolute;right:12px;bottom:12px;display:flex;gap:4px;opacity:.45;transition:opacity .15s}
+#office .o3-dock:hover,#office .o3-dock:focus-within{opacity:1}
+#office .o3-dock .b{background:var(--panel);min-width:30px;justify-content:center}
+#office .o3-dock .b[aria-pressed="true"]{border-color:var(--sel);background:var(--selbg)}
+#office .o3-ehint{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);pointer-events:none;padding:3px 12px;border-radius:999px;background:var(--panel);color:var(--tx);font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,.18);white-space:nowrap}
+#office .o3-say{position:absolute;left:0;top:0;z-index:3;width:260px;padding:6px 10px;border-radius:10px;border:2px solid var(--sel);background:var(--panel);color:var(--tx);font:inherit;font-size:13px;user-select:text}
+#office .o3-bubble{position:absolute;left:0;top:0;z-index:1;max-width:220px;padding:5px 10px;border-radius:10px;border:1px solid var(--warn);background:var(--panel);color:var(--tx);font:inherit;font-size:12px;text-align:left;cursor:pointer;overflow-wrap:anywhere;box-shadow:0 3px 10px rgba(0,0,0,.18)}
+#office .o3-ask{position:absolute;right:12px;top:12px;width:260px;z-index:3;display:flex;flex-direction:column;gap:8px;background:var(--panel);overflow-wrap:anywhere}
+#office .o3-zzz{position:absolute;left:0;top:0;pointer-events:none;font-weight:700;font-size:14px;color:var(--tx2)}
+#office .o3-ehint[hidden],#office .o3-bubble[hidden],#office .o3-ask[hidden],#office .o3-zzz[hidden],#office .o3-say[hidden],#office .o3-panel[hidden]{display:none}
+#office .o3-panel{position:absolute;right:12px;bottom:52px;width:250px;max-height:calc(100% - 70px);overflow:auto;z-index:3;display:flex;flex-direction:column;gap:6px;background:var(--panel);font-size:13px}
+#office .o3-panel label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#office .o3-panel select,#office .o3-panel input{width:140px;padding:3px 6px;border-radius:6px;border:1px solid var(--bd);background:var(--panel2);color:var(--tx);font:inherit;user-select:text}
+#office .o3-count{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);font-size:72px;font-weight:700;color:#fde047;text-shadow:0 2px 8px #000;pointer-events:none}
+#office .o3-card{position:absolute;width:240px;gap:6px;background:var(--panel);box-shadow:0 6px 24px rgba(0,0,0,.14);z-index:2;display:flex;flex-direction:column;overflow-wrap:anywhere}
+#office .o3-card[hidden]{display:none}
+#office .o3-labels{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#office .o3-tag{position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;padding:1px 8px;border:0;border-radius:999px;font:500 12px/18px var(--sans, Inter, "Noto Sans Thai", sans-serif);color:var(--tx);background:var(--panel);box-shadow:0 1px 4px rgba(0,0,0,.18);white-space:nowrap}
+#office button.o3-tag{pointer-events:auto;cursor:pointer}
+#office .o3-tag[hidden]{display:none}
+#office .o3-tag i{width:7px;height:7px;border-radius:50%}
+#office .o3-t{font-weight:600;display:flex;align-items:center;gap:8px}
+#office .o3-load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;color:var(--tx2)}
+#office .o3-load[hidden]{display:none}
+#office canvas:focus{outline:0}
+#office canvas:focus-visible{outline:2px solid var(--sel);outline-offset:-2px}
+#office .o3-hint{position:absolute;left:12px;bottom:12px;pointer-events:none;font-size:12px;color:var(--tx2);opacity:.75;animation:o3hint .6s ease 5s forwards}
+@keyframes o3hint{to{opacity:0;visibility:hidden}}
+#office .o3-pop{position:absolute;transform:translate(-50%,-100%);white-space:nowrap;font-weight:700;font-size:15px;color:#fde047;text-shadow:0 1px 3px #000,0 0 2px #000;animation:o3pop 1.15s ease-out forwards}
+@keyframes o3pop{to{transform:translate(-50%,-260%);opacity:0}}

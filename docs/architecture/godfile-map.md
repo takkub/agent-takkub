@@ -130,7 +130,7 @@ this lives in one file)
 
 **`session_persistence`** — durability ข้าม restart + reporting
 - ถือ: `_recent_done` + snapshot files
-- `snapshot_state`, `write_session_snapshot`, `restore_teammates`, `write_resume_briefs`, `write_daily_digest`, `_write_hot_md`, `_build_post_compact_brief`, `end_session`, `list_status`, `list_status_detailed`, `pane_status_report`, `_compute_last_progress_ts`
+- `snapshot_state`, `write_session_snapshot`, `restore_teammates`, `_build_post_compact_brief`, `end_session`, `list_status`, `list_status_detailed`, `pane_status_report`, `_compute_last_progress_ts`
 
 **`watchdogs`** — QTimer health monitors
 - ถือ: `_idle_state`, `_idle_err_last` + stuck/rate-limit bookkeeping
@@ -166,7 +166,7 @@ UI god-object เดินสายทุก subsystem. ส่วนใหญ่
 **`mw_status_bar_builder`** → `StatusHeader` QWidget (`status_header.py`)
 - `_build_status_bar` (was `__init__` in the old doc — renamed), `_make_status_separator`, `_provider_chip_style`, `_provider_chip_state`, `_provider_chip_tooltip`, `_ghost_button_style`, `_update_status`, `_refresh_rtk_button`
 - Removed (2026-09-07, #505 scope addition): `_plan_chip_style`/`_plan_chip_tooltip` — the clickable Pro/Max chip they styled was replaced by the read-only `_plan_badge` (`_plan_badge_style`, no click handler); `_danger_button_style` — styled the 🏁 End Session button, also removed (`takkub end-session` is CLI-only now). Guarded by `TestRemovedControlsStayRemoved` in `test_status_header_plan_badge.py`.
-- Chips as of 2026-09-07 (#512; the 2026-06-21 doc's `_exec_mode_chip_style`/`_auto_resume_chip_style` never actually existed as separate style functions here and are gone from every layer, stub handlers included — see `test_status_header_team_preset_chip.py`'s `TestExecModeAutoResumeChipDeadCodeRemoved`-style guards): `_team_preset_chip_style` (#512, `_refresh_team_preset_chip`), `_overage_chip_style`, `_remote_chip_style`/`_remote_chip_tooltip` (`_refresh_remote_chip`), `_graft_chip_style`/`_graft_chip_tooltip` (`_refresh_graft_chip`), `_performance_chip_style` (`_refresh_performance_health_chip`).
+- Chips as of 2026-09-07 (#512; the 2026-06-21 doc's `_exec_mode_chip_style`/`_auto_resume_chip_style` never actually existed as separate style functions here and are gone from every layer, stub handlers included — see `test_status_header_team_preset_chip.py`'s `TestExecModeAutoResumeChipDeadCodeRemoved`-style guards): `_team_preset_chip_style` (#512, `_refresh_team_preset_chip`), `_overage_chip_style`, `_remote_chip_style`/`_remote_chip_tooltip` (`_refresh_remote_chip`), `_performance_chip_style` (`_refresh_performance_health_chip`).
 
 **`mw_limit_status`** — usage/limit telemetry (`limit_panel.py`)
 - `_init_limit_store`, `_on_usage_updated`, `_refresh_limit_label`

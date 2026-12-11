@@ -10,13 +10,8 @@ Stage 2 reuses it as one input signal (agreement/disagreement feeds
 
 Pure/stdlib-only, no I/O, no LLM call — same "inspects task text only"
 contract `context_gate.py` documents for itself. Estimated files/modules
-come from parsing path-like tokens out of the task text itself; there is no
-Graft-graph lookup here even though `graft_store.py` exists and could in
-principle confirm real topology, because that store is a handle onto an
-external CLI-built graph on disk (subprocess/IO-bound to populate) — wiring
-it in would break the "no I/O" contract this module and `context_gate.py`
-both keep today. ponytail: revisit if a cheap in-process topology index
-ever exists; until then this is a text-only estimate, not a verified count.
+come from parsing path-like tokens out of the task text itself — a text-only
+estimate, not a verified count.
 """
 
 from __future__ import annotations

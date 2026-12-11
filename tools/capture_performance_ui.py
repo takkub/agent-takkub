@@ -14,7 +14,6 @@ def _bootstrap(scale: float, data_home: Path) -> None:
     os.environ["QT_SCALE_FACTOR"] = str(scale)
     os.environ["AGENT_TAKKUB_HOME"] = str(data_home)
     os.environ["TAKKUB_SKIP_MCP_WARM"] = "1"
-    os.environ["TAKKUB_SKIP_GRAFT_BUILD"] = "1"
     os.environ["TAKKUB_SKIP_NATIVE_CHROME"] = "1"
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root / "src"))

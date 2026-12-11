@@ -287,11 +287,11 @@ class TestOscColorReplies:
 
     def test_answers_fg_and_bg_with_theme_colors(self):
         replies, _tail = self._replies("\x1b]10;?\x1b\\\x1b]11;?\x1b\\")
-        assert replies == ("\x1b]10;rgb:e6e6/e6e6/e6e6\x1b\\\x1b]11;rgb:0e0e/0e0e/1010\x1b\\")
+        assert replies == ("\x1b]10;rgb:e6e6/e6e6/e6e6\x1b\\\x1b]11;rgb:0a0a/0a0a/0c0c\x1b\\")
 
     def test_reply_mirrors_bel_terminator(self):
         replies, _tail = self._replies("\x1b]11;?\x07")
-        assert replies == "\x1b]11;rgb:0e0e/0e0e/1010\x07"
+        assert replies == "\x1b]11;rgb:0a0a/0a0a/0c0c\x07"
 
     def test_query_split_across_chunks_answered_once(self):
         replies1, tail = self._replies("boot noise\x1b]10;?")
@@ -327,7 +327,7 @@ class TestOscColorReplies:
     def test_late_xterm_reply_is_recognized_for_dropping(self):
         from agent_takkub.terminal_widget import _OSC_COLOR_REPLY
 
-        late = "\x1b]10;rgb:e6e6/e6e6/e6e6\x1b\\\x1b]11;rgb:0e0e/0e0e/1010\x1b\\"
+        late = "\x1b]10;rgb:e6e6/e6e6/e6e6\x1b\\\x1b]11;rgb:0a0a/0a0a/0c0c\x1b\\"
         assert _OSC_COLOR_REPLY.sub("", late) == ""
         # a real keystroke sharing the batch must survive
         assert _OSC_COLOR_REPLY.sub("", late + "a") == "a"

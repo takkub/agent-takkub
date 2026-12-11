@@ -1,0 +1,31 @@
+/* Layout for the web Settings window; tokens/components come from ui.css */
+html,body{margin:0;height:100%;overflow:hidden;background:#0C0C0E}
+body.light{background:#EFEFF2}
+#root{width:100vw;height:100vh;display:flex;flex-direction:column;overflow:hidden;position:relative;user-select:none;-webkit-user-select:none}
+#hd{height:52px;padding:0 16px;border-bottom:1px solid var(--bd);flex:none}
+#sbody{display:flex;flex:1;min-height:0}
+#snav{width:220px;padding:8px;border-right:1px solid var(--bd);gap:2px;flex:none;overflow-y:auto}
+#smain{flex:1;min-width:0;overflow-y:auto;padding:22px 26px;gap:14px;display:flex;flex-direction:column}
+#sft{height:58px;padding:0 16px;border-top:1px solid var(--bd);flex:none}
+#smain .cd{flex:none}
+#smain .cd select.in,#smain .cd input.in,#smain .cd label.in{max-width:420px}
+#smain{gap:20px}
+.cols{display:flex;flex-direction:column;gap:20px;flex:none}
+@media (min-width:1100px){#smain.g2 .cols{display:block;column-count:2;column-gap:20px}#smain.g2 .cols>.cd{break-inside:avoid;margin-bottom:20px}}
+#smain.g2 .cols>.cd:only-child{column-span:all}
+.cp button,.cp select{font-family:inherit}
+select.in{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:28px;background-image:linear-gradient(45deg,transparent 50%,var(--tx2) 50%),linear-gradient(135deg,var(--tx2) 50%,transparent 50%);background-position:calc(100% - 15px) 14px,calc(100% - 10px) 14px;background-size:5px 5px;background-repeat:no-repeat}
+select.in option{background:var(--panel);color:var(--tx)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:0;box-shadow:inset 0 0 0 2px var(--sel)}
+.in input{background:transparent;border:0;outline:0;flex:1;min-width:0;user-select:text}
+.frow{display:flex;align-items:center;gap:12px;min-height:36px}
+.frow.lbl{justify-content:space-between}
+.chk{display:inline-flex;align-items:center;gap:7px;cursor:pointer;background:transparent;border:0;color:var(--tx);padding:2px 6px 2px 0}
+.sres{position:absolute;right:56px;top:46px;width:360px;max-height:60vh;overflow:auto;z-index:20;padding:6px}
+.sres button{width:100%;text-align:left;display:flex;flex-direction:column;gap:0;border:0;background:transparent;color:var(--tx);border-radius:8px;padding:6px 10px;cursor:pointer}
+.sres button:hover,.sres button:focus-visible{background:var(--hov)}
+.err{color:var(--err)}
+#smain::-webkit-scrollbar,#snav::-webkit-scrollbar{width:10px}
+#smain::-webkit-scrollbar-track,#snav::-webkit-scrollbar-track{background:transparent}
+#smain::-webkit-scrollbar-thumb,#snav::-webkit-scrollbar-thumb{background:var(--bd2);border-radius:5px}
+#smain .cd{min-width:0}

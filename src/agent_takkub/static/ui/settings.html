@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>Settings</title>
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="settings.css">
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script src="icons.js"></script>
+</head>
+<body>
+<div id="root" class="cp"><div id="skel" role="status" aria-label="กำลังโหลดการตั้งค่า" style="display:flex;flex-direction:column;height:100vh">
+<div class="r" style="height:52px;padding:0 16px;border-bottom:1px solid var(--bd)"><span class="h2">Settings</span><span class="sp"></span><span class="fa">กำลังโหลด…</span></div>
+<div style="display:flex;flex:1"><div class="c" style="width:220px;padding:12px;border-right:1px solid var(--bd);gap:10px"><div class="sk" style="width:60%"></div><div class="sk" style="width:80%"></div><div class="sk" style="width:70%"></div><div class="sk" style="width:75%"></div></div>
+<div class="c" style="flex:1;padding:26px;gap:14px"><div class="sk" style="width:220px;height:16px"></div><div class="cd c" style="max-width:760px;gap:12px"><div class="sk" style="width:35%"></div><div class="sk" style="width:90%;height:32px"></div><div class="sk" style="width:90%;height:32px"></div></div><div class="cd c" style="max-width:760px;gap:12px"><div class="sk" style="width:30%"></div><div class="sk" style="width:90%;height:32px"></div></div></div></div></div></div>
+<script>if(location.hash==='#light'){document.getElementById('root').className='cp light';document.body.className='light';}</script>
+<script src="settings.js"></script>
+<script src="p_roles.js"></script>
+<script src="p_pipeline.js"></script>
+<script src="p_tools.js"></script>
+<script src="p_skills.js"></script>
+<script src="p_knowledge.js"></script>
+<script src="p_accounts.js"></script>
+<script src="p_usage.js"></script>
+</body>
+</html>

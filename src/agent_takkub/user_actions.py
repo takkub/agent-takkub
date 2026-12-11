@@ -127,6 +127,90 @@ class _PluginInstallThread(QThread):
 _DOCTOR_THREADS: set = set()
 _PLUGIN_THREADS: set = set()
 
+_DOCTOR_ROW_STATUS = {"ok": "ok", "warn": "warn", "fail": "err"}  # skip/info → no icon
+
+
+def _doctor_schema(st: dict) -> dict:
+    """WebDialog schema for the Doctor window from its state dict (pure).
+
+    st keys: findings, busy, installing, progress[list[str]], notes[list[(ok,label,msg)]],
+    has_fixes, missing[int], foot."""
+    buttons: list[dict] = []
+    blocks: list[dict] = []
+    if st["installing"]:
+        blocks.append(
+            {
+                "type": "text",
+                "text": "กำลังติดตั้ง plugins (git clone + network อาจใช้ 1–2 นาที) "
+                "— เปิดหน้าต่างนี้ค้างไว้จนกว่าผลจะขึ้น",
+                "muted": True,
+            }
+        )
+        if st["progress"]:
+            blocks.append({"type": "list", "items": st["progress"]})
+        blocks.append({"type": "skeleton"})
+    elif st["busy"]:
+        blocks.append(
+            {
+                "type": "text",
+                "text": "กำลังตรวจ claude / node / npx / plugins / mcps / projects / providers / "
+                "hooks / git version — ทำงานเบื้องหลัง cockpit ยังใช้งานได้ตามปกติ",
+                "muted": True,
+            }
+        )
+        blocks.append({"type": "skeleton"})
+    else:
+        rows = []
+        counts = {"ok": 0, "warn": 0, "fail": 0}
+        for f in st["findings"]:
+            key = str(f.status.value)
+            if key in counts:
+                counts[key] += 1
+            detail = f.detail or ""
+            if f.fix_hint:
+                detail += f"{' · ' if detail else ''}→ fix: {f.fix_hint}"
+            rows.append(
+                {"status": _DOCTOR_ROW_STATUS.get(key, ""), "name": f.name, "detail": detail}
+            )
+        blocks.append({"type": "rows", "rows": rows})
+        blocks.append(
+            {
+                "type": "text",
+                "muted": True,
+                "text": f"{counts['ok']} ผ่าน · {counts['warn']} เตือน · {counts['fail']} ล้มเหลว",
+            }
+        )
+        if st["notes"]:
+            blocks.append({"type": "text", "text": "ผลติดตั้ง plugin ล่าสุด", "muted": True})
+            blocks.append(
+                {
+                    "type": "rows",
+                    "rows": [
+                        {"status": "ok" if ok else "err", "name": label, "detail": msg}
+                        for ok, label, msg in st["notes"]
+                    ],
+                }
+            )
+        buttons.append(
+            {"id": "copy", "text": "คัดลอกรายงาน", "kind": "ghost", "side": "left", "icon": "copy"}
+        )
+        if st["missing"]:
+            buttons.append({"id": "plugins", "text": f"ติดตั้ง plugins ({st['missing']})", "kind": ""})
+        if st["has_fixes"]:
+            buttons.append({"id": "fix", "text": "Fix", "kind": ""})
+        buttons.append({"id": "recheck", "text": "ตรวจใหม่", "kind": "", "icon": "sync"})
+    buttons.append({"id": "close", "text": "ปิด", "kind": "primary"})
+    return {
+        "title": "Cockpit Doctor",
+        "width": 640,
+        "blocks": blocks,
+        "buttons": buttons,
+        "default": "close",
+        "cancel": "close",
+        "foot": st.get("foot", ""),
+    }
+
+
 # 🌐 Remote quick-tunnel mode: how long _apply_remote_config blocks the
 # Enable click waiting for cloudflared to print its *.trycloudflare.com URL.
 _QUICK_TUNNEL_WAIT_S = 6.0
@@ -389,9 +473,26 @@ class UserActionsMixin:
 
         _roles_before = dict(_pipeline_config.load(_proj).get("rolesEnabled", {}))
 
-        dlg = SettingsWindow(self, project=_proj, initial_view=initial_view)
-        if dlg.exec() != dlg.DialogCode.Accepted:
-            return
+        dlg = None
+        from . import settings_web
+
+        if settings_web.enabled():
+            try:
+                dlg = settings_web.SettingsWebDialog(self, _proj, initial_view)
+                dlg.exec()
+                if dlg.fell_back:  # page failed / not ported → the original window
+                    if dlg.qt_view is not None:
+                        initial_view = dlg.qt_view
+                    dlg = None
+            except Exception:
+                _log_event("web_settings_failed")
+                dlg = None
+            if dlg is not None and dlg.result() != dlg.DialogCode.Accepted:
+                return
+        if dlg is None:
+            dlg = SettingsWindow(self, project=_proj, initial_view=initial_view)
+            if dlg.exec() != dlg.DialogCode.Accepted:
+                return
         _roles_after = dict(_pipeline_config.load(_proj).get("rolesEnabled", {}))
         _role_disabled_changes = {
             role: (not enabled)
@@ -490,6 +591,153 @@ class UserActionsMixin:
         if callable(sync):
             sync()
 
+    def _doctor_web(self) -> bool:
+        """Doctor as an HTML dialog (flag TAKKUB_WEB_DIALOGS). Same worker threads
+        (`_DoctorThread` / `_PluginInstallThread`) and same doctor/plugin_installer
+        calls as the Qt dialog — only the display differs. False → caller uses Qt."""
+        from . import dialog_web
+
+        if not dialog_web.enabled():
+            return False
+        try:
+            return self._doctor_web_run(dialog_web)
+        except Exception:
+            import logging
+
+            logging.getLogger(__name__).exception("web doctor failed; using Qt")
+            return False
+
+    def _doctor_web_run(self, dialog_web) -> bool:
+        from PyQt6.QtWidgets import QApplication
+
+        from . import doctor as _doctor
+
+        st: dict = {
+            "findings": [],
+            "busy": True,
+            "installing": False,
+            "progress": [],
+            "notes": [],
+            "has_fixes": False,
+            "missing": 0,
+            "foot": "",
+            "closed": False,
+        }
+
+        class _DoctorWeb(dialog_web.WebDialog):
+            # Only "close" ends the dialog; copy/fix/plugins/recheck keep it open.
+            def _finish(self, button_id: str, values: dict) -> None:
+                if button_id in ("close", ""):
+                    st["closed"] = True
+                    super()._finish(button_id, values)
+                    return
+                if self._on_action is not None:
+                    self._on_action(self, button_id, values)
+
+        dlg_ref: list = []
+
+        def _push() -> None:
+            if st["closed"] or not dlg_ref:
+                return
+            try:
+                dlg_ref[0].update_schema(_doctor_schema(st))
+            except RuntimeError:
+                st["closed"] = True
+
+        def _missing() -> list:
+            from . import plugin_installer
+
+            try:
+                return plugin_installer.missing_plugins()
+            except Exception:
+                return []
+
+        def _start(apply_fixes_to=None) -> None:
+            st["busy"] = True
+            st["foot"] = ""
+            _push()
+            worker = _DoctorThread(apply_fixes_to=apply_fixes_to)
+            _DOCTOR_THREADS.add(worker)
+
+            def _on_ready(findings: object) -> None:
+                st["findings"] = list(findings)  # type: ignore[call-overload]
+                st["busy"] = False
+                st["installing"] = False
+                st["has_fixes"] = any(f.auto_fix is not None for f in st["findings"])
+                st["missing"] = len(_missing())
+                if apply_fixes_to is not None:
+                    self._status.showMessage("🩺 Auto-fixes applied", 4_000)
+                _push()
+
+            worker.ready.connect(_on_ready)
+            worker.finished.connect(lambda w=worker: _DOCTOR_THREADS.discard(w))
+            worker.finished.connect(worker.deleteLater)
+            worker.start()
+
+        def _install_plugins() -> None:
+            missing = _missing()
+            if not missing:
+                return
+            st["installing"] = True
+            st["busy"] = True
+            st["progress"] = [p.label for p in missing]
+            st["foot"] = ""
+            _push()
+            worker = _PluginInstallThread(missing)  # no parent — see _PLUGIN_THREADS
+            _PLUGIN_THREADS.add(worker)
+
+            def _prog(label: str) -> None:
+                self._status.showMessage(f"🧩 installing {label}…", 4_000)
+                st["progress"].append(f"installing {label}…")
+                _push()
+
+            def _plugins_done(results_obj: object) -> None:
+                results = list(results_obj)  # type: ignore[call-overload]
+                ok_n = sum(1 for _p, ok, _m in results if ok)
+                st["notes"] = [(ok, p.label, msg) for p, ok, msg in results]
+                _log_event("ui_plugin_install", ok=ok_n, total=len(results))
+                self._status.showMessage(f"🧩 Plugins: {ok_n}/{len(results)} installed", 6_000)
+                _start()  # re-run diagnostics so [plugins] findings refresh
+
+            worker.progress.connect(_prog)
+            worker.done.connect(_plugins_done)
+            worker.finished.connect(lambda w=worker: _PLUGIN_THREADS.discard(w))
+            worker.finished.connect(worker.deleteLater)
+            worker.start()
+
+        def _copy() -> None:
+            text = _doctor.format_report(st["findings"])
+            if st["notes"]:
+                text += "\n\n[plugin install — last run]\n" + "\n".join(
+                    f"  {'✓' if ok else '✗'} {label} — {msg}" for ok, label, msg in st["notes"]
+                )
+            QApplication.clipboard().setText(text)
+            st["foot"] = "คัดลอกแล้ว"
+            _push()
+
+        def _on_action(_dlg, name: str, _args: dict) -> None:
+            if st["busy"] and name != "copy":
+                return
+            if name == "copy":
+                _copy()
+            elif name == "fix":
+                _start(apply_fixes_to=st["findings"])
+            elif name == "plugins":
+                _install_plugins()
+            elif name == "recheck":
+                _start()
+
+        self._status.showMessage("🩺 Running diagnostics…", 2_000)
+        dlg = _DoctorWeb(self, _doctor_schema(st), on_action=_on_action)
+        dlg_ref.append(dlg)
+        _start()
+        _log_event("ui_doctor_opened")
+        dlg.run(self)
+        st["closed"] = True
+        failed = dlg.failed
+        dlg.deleteLater()
+        return not failed
+
     def _on_doctor_clicked(self) -> None:
         """🩺 Doctor button: run environment checks and display a report dialog.
 
@@ -502,6 +750,9 @@ class UserActionsMixin:
         re-check on the same background thread.
         """
         from . import doctor as _doctor
+
+        if self._doctor_web():
+            return
 
         self._status.showMessage("🩺 Running diagnostics…", 2_000)
 
@@ -1035,6 +1286,9 @@ class UserActionsMixin:
             effect = f"pane ที่ใช้ {provider} ({', '.join(teammates)}) จะถูกปิด แล้วเปิดใหม่ตอนสั่งงานครั้งถัดไป"
         else:
             effect = f"pane {provider} ที่เปิดหลังจากนี้จะใช้บัญชีนี้"
+        from . import dialog_web
+
+        dialog_web.confirm_verb("เปลี่ยนบัญชี")
         confirm = QMessageBox.question(
             self,
             "เปลี่ยนบัญชี",
@@ -1086,12 +1340,15 @@ class UserActionsMixin:
         if not changed:
             return
 
+        from . import dialog_web
+
+        dialog_web.confirm_verb("สลับบัญชี")
         confirm = QMessageBox.question(
             self,
-            "Switch provider account",
-            f"Switch '{project}' Lead to {provider.capitalize()} profile '{name}'?\n\n"
-            "Only the Lead pane restarts on the new provider/account — "
-            "teammate panes keep working and report to the new Lead.",
+            "สลับบัญชี provider",
+            f"สลับ Lead ของ '{project}' ไปใช้บัญชี {provider.capitalize()} '{name}'?\n\n"
+            "รีสตาร์ทเฉพาะ pane ของ Lead ด้วย provider/บัญชีใหม่ — "
+            "pane ของทีมทำงานต่อและรายงานกลับ Lead ตัวใหม่",
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Ok,
         )
@@ -1103,7 +1360,7 @@ class UserActionsMixin:
             user_profile.set_default_provider(project, provider)
             provider_config.save_role_overrides({"lead": provider}, project, scope=["lead"])
         except ValueError as exc:
-            QMessageBox.warning(self, "Profile Error", str(exc))
+            QMessageBox.warning(self, "สลับบัญชีไม่สำเร็จ", str(exc))
             return
 
         new_cd = user_profile.config_dir_for(project)

@@ -31,7 +31,7 @@ from pathlib import Path
 # Captured now, before any test module runs, so `_snapshot_settings_home_files`
 # below never depends on `os.scandir`/`os.stat` names (or `Path.stat`) that a
 # test may have monkeypatched by the time its teardown runs — e.g.
-# test_graft_chip.py's `test_main_thread_refresh_reads_cache_without_filesystem_calls`
+# a test that
 # patches `Path.stat`/`Path.resolve` to raise AssertionError on any call, and
 # that patch is still live during this fixture's post-`yield` teardown check.
 
@@ -61,17 +61,16 @@ os.environ.setdefault("TAKKUB_ALLOW_MULTI", "1")
 # belt-and-suspenders layer (monkeypatch) in case a test explicitly clears
 # this env var.
 os.environ.setdefault("TAKKUB_SKIP_MCP_WARM", "1")
-# Same rationale as TAKKUB_SKIP_MCP_WARM above, for graft_autobuild.py:
-# Orchestrator() construction and done() both trigger real `graft build`
-# subprocesses otherwise — a full pytest run would spawn dozens of node
-# processes across every projects.json path.
-os.environ.setdefault("TAKKUB_SKIP_GRAFT_BUILD", "1")
-# Same rationale again, for disk_usage.py's prune_orphan_worktrees_boot():
+# Same rationale as TAKKUB_SKIP_MCP_WARM above, for disk_usage.py's prune_orphan_worktrees_boot():
 # Orchestrator() construction runs it at boot, and it shells out to real
 # `git rev-parse` / `git worktree list` (via WorktreeManager) for every dir
 # under <data_home>/worktrees/** — including any leftover real checkout on
 # the dev machine running the suite, not just test fixtures.
 os.environ.setdefault("TAKKUB_SKIP_ORPHAN_WORKTREE_PRUNE", "1")
+# web dialogs (default on in the app) would block a test on a real WebEngine window; tests use the Qt path
+os.environ.setdefault("TAKKUB_WEB_DIALOGS", "0")
+os.environ.setdefault("TAKKUB_WEB_SETTINGS", "0")
+os.environ.setdefault("TAKKUB_WEB_CHROME", "0")
 # Browser-role spawn tests mock the PTY and must never launch a real Chrome.
 # NativeChromeManager itself is tested directly with subprocess/CDP mocks.
 os.environ.setdefault("TAKKUB_SKIP_NATIVE_CHROME", "1")
@@ -435,16 +434,25 @@ class _AbundantVM:
 
 
 @pytest.fixture(autouse=True)
+def _provider_login_independent_of_this_machine(monkeypatch: pytest.MonkeyPatch):
+    """#1083: `pick_substitute_provider` skips a gemini with no keyring login.
+    CI has no keyring item, a dev box usually does — pin "not known logged
+    out" so substitution tests give the same answer on both. Tests of the
+    rule itself patch `_read_gemini_keyring_secret` and call the original."""
+    pc = _maybe_module("agent_takkub.provider_config", force=True)
+    if pc is not None and hasattr(pc, "_known_logged_out"):
+        monkeypatch.setattr(pc, "_known_logged_out_real", pc._known_logged_out, raising=False)
+        monkeypatch.setattr(pc, "_known_logged_out", lambda _provider: False)
+        pc._AUTH_FAILED_SEEN.clear()
+        pc._LOGGED_OUT_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _clear_cli_path_caches():
-    gmod = _maybe_module("agent_takkub.graft_store", force=False)
-    if gmod is not None and hasattr(gmod, "invalidate_graft_cli_cache"):
-        gmod.invalidate_graft_cli_cache()
     hmod = _maybe_module("agent_takkub.gemini_helper", force=False)
     if hmod is not None and hasattr(hmod, "invalidate_agy_executable_cache"):
         hmod.invalidate_agy_executable_cache()
     yield
-    if gmod is not None and hasattr(gmod, "invalidate_graft_cli_cache"):
-        gmod.invalidate_graft_cli_cache()
     if hmod is not None and hasattr(hmod, "invalidate_agy_executable_cache"):
         hmod.invalidate_agy_executable_cache()
 
@@ -898,27 +906,13 @@ def _isolate_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path):
                 # they match and None when they do not. Isolating only DATA_HOME
                 # silently turned every test into an "installed build", so
                 # `_cockpit_repo_cwd()` started returning None and ten
-                # test_issues.py cases failed. graft_store below already patches
-                # both for the same reason.
+                # test_issues.py cases failed.
                 if hasattr(_dm, "REPO_ROOT"):
                     monkeypatch.setattr(_dm, "REPO_ROOT", _isolated_repo_root, raising=False)
 
         app_dm = _maybe_module("agent_takkub.app", force=False)
         if app_dm is not None and hasattr(app_dm, "DATA_HOME"):
             monkeypatch.setattr(app_dm, "DATA_HOME", _isolated_repo_root, raising=False)
-
-        gs_mod = _maybe_module("agent_takkub.graft_store", force=False)
-        if gs_mod is not None:
-            if hasattr(gs_mod, "DATA_HOME"):
-                monkeypatch.setattr(gs_mod, "DATA_HOME", _isolated_repo_root, raising=False)
-            if hasattr(gs_mod, "REPO_ROOT"):
-                monkeypatch.setattr(gs_mod, "REPO_ROOT", _isolated_repo_root, raising=False)
-            monkeypatch.setattr(
-                gs_mod, "GRAFT_STORE_ROOT", _isolated_repo_root / "graft-graphs", raising=False
-            )
-            monkeypatch.setattr(
-                gs_mod, "GRAFT_STAGING_ROOT", _isolated_repo_root / "graft-staging", raising=False
-            )
 
     # Several modules deliberately resolve their state path lazily from
     # `config.SETTINGS_HOME` at CALL time instead of binding a module-level
@@ -1051,54 +1045,11 @@ def _isolate_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path):
     # off switch a spawn test would get its env vars, and a done test would
     # run the real binary. tests/test_agent_browser.py clears this itself.
     monkeypatch.setenv("TAKKUB_AGENT_BROWSER", "0")
-    monkeypatch.setenv("TAKKUB_SKIP_GRAFT_BUILD", "1")
     monkeypatch.setenv("TAKKUB_SKIP_ORPHAN_WORKTREE_PRUNE", "1")
     monkeypatch.setenv("TAKKUB_SKIP_AUTO_ISSUE_CAPTURE", "1")
     sdt = _maybe_module("agent_takkub.shared_dev_tools", force=True)
     if sdt is not None:
         monkeypatch.setattr(sdt, "warm_browser_mcps", lambda: None, raising=False)
-    gab = _maybe_module("agent_takkub.graft_autobuild", force=True)
-    if gab is not None:
-        monkeypatch.setattr(gab, "build_all_projects_async", lambda: None, raising=False)
-        # graft_autobuild's single-flight/failure-tracking state (_building,
-        # _last_build_failed, _last_live_resync, _pending_escalation,
-        # _unresolvable_rels) lives in module-level mutable containers, not
-        # per-call locals — a test that records a failure (test_graft_
-        # autobuild.py) leaves it there for every test that runs after it in
-        # the same process, including unrelated ones in test_graft_chip.py
-        # that assert `get_build_status()["failed"] == []` (proven: passes
-        # in isolation, fails in the full suite). Reset by mutating in place
-        # (not reassigning) since other modules may hold a reference to the
-        # same dict/set object.
-        for timer in list(gab._debounce_timers.values()):
-            timer.cancel()
-        gab._building.clear()
-        gab._in_flight.clear()
-        gab._debounce_timers.clear()
-        gab._last_build_failed.clear()
-        gab._last_live_resync.clear()
-        gab._resync_inflight.clear()
-        gab._pending_escalation.clear()
-        gab._unresolvable_rels.clear()
-
-    # graft_store.GRAFT_STORE_ROOT falls back to Path.home()/".agent-takkub"
-    # exactly when DATA_HOME == REPO_ROOT (M5, graft_store.py's module
-    # docstring) — which is always true for THIS repo's own dev checkout
-    # running the suite (config.py's `_resolve_data_home`). An unpatched
-    # test calling `_run_build`/`graph_store_dir` for real would therefore
-    # write into the real `~/.agent-takkub` on the machine running pytest,
-    # not the actual agent-takkub working tree (that self-nesting case is
-    # exactly what #146/M5 avoid) — still not what a test run should touch.
-    # Redirect to the isolated runtime dir either way.
-    gst = _maybe_module("agent_takkub.graft_store", force=True)
-    if gst is not None:
-        monkeypatch.setattr(gst, "GRAFT_STORE_ROOT", runtime / "graft-graphs", raising=False)
-        # Same reasoning as GRAFT_STORE_ROOT above, for its persistent staging
-        # sibling (H1 follow-up, 2026-08-06) — an unpatched test calling
-        # `_run_build`/`staging_dir_for` for real would otherwise write into
-        # the real `~/.agent-takkub/graft-staging`.
-        monkeypatch.setattr(gst, "GRAFT_STAGING_ROOT", runtime / "graft-staging", raising=False)
-
     # `mcp_bridge._codex_cli_version_cached`'s cache (2026-08-06, cheap-spawn
     # follow-up) is keyed by `(provider_bin, mtime-of-resolved-binary)` — on
     # a dev machine with a real `codex` on PATH, that key is IDENTICAL across

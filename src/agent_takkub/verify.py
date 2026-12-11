@@ -39,6 +39,7 @@ class CheckResult:
 class VerifyResult:
     checks: list[CheckResult] = field(default_factory=list)
     all_passed: bool = True
+    bail_off: bool = False
 
 
 def _tail(text: str, lines: int = 50) -> str:
@@ -141,6 +142,51 @@ def pm_exec(pm: str, *args: str) -> list[str]:
     if pm == "bun":
         return [_exe("bunx"), *args]
     return [_exe("npx"), "--no-install", *args]
+
+
+def strict_exit(cmd: list[str], env: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """#1093: with `bail=false` configured, `pnpm run <script>` swallows the
+    script's failure and exits 0, so a gate reading the exit code reports PASS.
+    Force bail back on: the env var reaches nested pnpm calls and beats
+    `.npmrc`; the flag also beats `pnpm-workspace.yaml`. A script's own
+    `--no-bail` still wins, and pnpm exits non-zero correctly for that."""
+    env = {k: v for k, v in env.items() if k.lower() not in ("npm_config_bail", "pnpm_config_bail")}
+    if Path(cmd[0]).stem.lower() == "pnpm":
+        env["npm_config_bail"] = env["pnpm_config_bail"] = "true"
+        if cmd[1:2] == ["run"]:
+            cmd = [cmd[0], "--config.bail=true", *cmd[1:]]
+    return cmd, env
+
+
+BAIL_WARNING = "⚠ โปรเจคตั้ง bail:false — exit code ของ step อาจไม่สะท้อนเทสที่ล้ม ตรวจ log"
+
+
+def bail_disabled(cwd: Path) -> bool:
+    """#1093: does the project's own `pnpm-workspace.yaml` / `.npmrc` turn bail
+    off (a nested `pnpm run` then exits 0 despite `strict_exit`)? Only matches
+    the `bail` line — `.npmrc` also holds tokens, so nothing is ever echoed."""
+    for d in (cwd, *cwd.parents):
+        if d == Path.home():
+            break
+        for name in ("pnpm-workspace.yaml", ".npmrc"):
+            try:
+                text = (d / name).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if re.search(r"""(?im)^[ \t]*bail[ \t]*[:=][ \t]*["']?false\b""", text):
+                return True
+        if (d / "pnpm-workspace.yaml").exists() or (d / ".git").exists():
+            break
+    return False
+
+
+def failure_signature(output: str) -> str | None:
+    """A known "something failed" line in a step's output. Only consulted when
+    `bail_disabled`: elsewhere the exit code is trustworthy and a test may print
+    these strings on purpose."""
+    plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    m = re.search(r"ERR_PNPM_RECURSIVE_FAIL|ELIFECYCLE|Tests:.*\b[1-9]\d* failed", plain)
+    return m.group(0).strip() if m else None
 
 
 def load_package_json(cwd: Path) -> dict:
@@ -429,17 +475,19 @@ def run_checks(checks: list[Check], cwd: Path, timeout: int = 600) -> VerifyResu
     results: list[CheckResult] = []
     all_passed = True
 
+    bail_off = False
     for check in checks:
         t0 = time.monotonic()
         try:
+            cmd, env = strict_exit(check.cmd, {**os.environ, **(check.env or {})})
             proc = subprocess.run(
-                check.cmd,
+                cmd,
                 cwd=str(check.cwd or cwd),
                 capture_output=True,
                 shell=False,
                 timeout=timeout,
                 creationflags=SUBPROCESS_NO_WINDOW,
-                env={**os.environ, **(check.env or {})},
+                env=env,
             )
             exit_code = proc.returncode
             stdout = proc.stdout.decode("utf-8", errors="replace")
@@ -454,6 +502,12 @@ def run_checks(checks: list[Check], cwd: Path, timeout: int = 600) -> VerifyResu
             stderr = str(exc)
 
         duration_ms = (time.monotonic() - t0) * 1000
+        if bail_disabled(Path(check.cwd or cwd)):
+            bail_off = True
+            sig = failure_signature(stdout + "\n" + stderr)
+            if exit_code == 0 and sig:
+                exit_code = 1
+                stderr += f"\nFAIL despite exit 0 (bail:false): {sig}"
         if exit_code != 0:
             all_passed = False
 
@@ -467,7 +521,7 @@ def run_checks(checks: list[Check], cwd: Path, timeout: int = 600) -> VerifyResu
             )
         )
 
-    return VerifyResult(checks=results, all_passed=all_passed)
+    return VerifyResult(checks=results, all_passed=all_passed, bail_off=bail_off)
 
 
 def format_summary(result: VerifyResult) -> str:
@@ -478,4 +532,6 @@ def format_summary(result: VerifyResult) -> str:
     for cr in result.checks:
         status = "PASS" if cr.exit_code == 0 else "FAIL"
         lines.append(f"{cr.check.name}: {status} ({cr.duration_ms / 1000:.1f}s)")
+    if result.bail_off:
+        lines.append(BAIL_WARNING)
     return "\n".join(lines)

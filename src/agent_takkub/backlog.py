@@ -152,7 +152,31 @@ def list_items(project: str, *, status: str | None = None) -> list[dict]:
         items = [it for it in items if it.get("status") in _PENDING_STATUSES]
     elif status:
         items = [it for it in items if it.get("status") == status]
-    return sorted(items, key=lambda it: (it.get("seq", 0), it.get("created_ts", 0.0)), reverse=True)
+    return sorted(items, key=_newest_first, reverse=True)
+
+
+def _newest_first(it: dict) -> tuple:
+    return (it.get("seq", 0), it.get("created_ts", 0.0))
+
+
+_shared_items: dict[str, tuple[object, list[dict]]] = {}
+
+
+def list_items_shared(project: str) -> list[dict]:
+    """`list_items` for the GUI tick: no deep copy, re-sorted only when the
+    store changed (`read_cached` hands back the same object until then).
+    READ-ONLY — the dicts are the cache's own."""
+    try:
+        raw = read_cached(_store_path(project), json.loads, missing=None)
+    except (OSError, ValueError):
+        return []
+    hit = _shared_items.get(project)
+    if hit is not None and hit[0] is raw:
+        return hit[1]
+    items = raw.get("items") if isinstance(raw, dict) else None
+    out = sorted(items, key=_newest_first, reverse=True) if isinstance(items, list) else []
+    _shared_items[project] = (raw, out)
+    return out
 
 
 def get_item(project: str, item_id: str) -> dict | None:

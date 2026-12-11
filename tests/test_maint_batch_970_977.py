@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_takkub import gpu_fallback, graft_autobuild, report_builder
+from agent_takkub import gpu_fallback, report_builder
 from agent_takkub import orchestrator as orch_mod
 from agent_takkub.orchestrator import Orchestrator, PaneState
 from agent_takkub.worktree_manager import WorktreeManager
@@ -364,29 +364,6 @@ class TestMaintenanceClassifies977:
 
         assert "main_thread_wedged" in maintenance._SEVERE_EVENTS
         assert "native_crash_detected" in maintenance._SEVERE_EVENTS
-
-
-class TestGraftYieldsGil973:
-    def test_yield_every_n_items(self, monkeypatch):
-        sleeps: list[float] = []
-        monkeypatch.setattr(graft_autobuild.time, "sleep", sleeps.append)
-        for i in range(graft_autobuild._GIL_YIELD_EVERY * 3 + 1):
-            graft_autobuild._yield_gil(i)
-        assert sleeps == [graft_autobuild._GIL_YIELD_S] * 3
-
-    def test_stage_files_yields(self, monkeypatch, tmp_path):
-        n = graft_autobuild._GIL_YIELD_EVERY * 2 + 1
-        src = tmp_path / "src"
-        src.mkdir()
-        rels = []
-        for i in range(n):
-            (src / f"f{i}.txt").write_text("x", encoding="utf-8")
-            rels.append(f"f{i}.txt")
-        sleeps: list[float] = []
-        monkeypatch.setattr(graft_autobuild.time, "sleep", sleeps.append)
-        graft_autobuild._stage_files(src, rels, tmp_path / "stg")
-        assert len(sleeps) == 2
-        assert (tmp_path / "stg" / "f0.txt").exists()
 
 
 class TestStuckSameScreen970:

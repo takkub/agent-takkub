@@ -50,7 +50,28 @@ def save(mode: str, settings_path: Path | None = None) -> bool:
         raise ValueError(f"unknown theme mode: {mode!r}")
     target = settings_path or path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    return config._write_json_atomic(target, {"schema_version": 1, "mode": mode})
+    payload = {"schema_version": 1, "mode": mode}
+    if load_terminal(target) == "dark":
+        payload["terminal"] = "dark"
+    return config._write_json_atomic(target, payload)
+
+
+def load_terminal(settings_path: Path | None = None) -> str:
+    """Pane terminal colours: ``"follow"`` the theme (default) or ``"dark"``."""
+    try:
+        payload = json.loads((settings_path or path()).read_text(encoding="utf-8"))
+        return "dark" if payload.get("terminal") == "dark" else "follow"
+    except (OSError, ValueError, TypeError, AttributeError):
+        return "follow"
+
+
+def save_terminal(terminal: str, settings_path: Path | None = None) -> bool:
+    target = settings_path or path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"schema_version": 1, "mode": load(target)}
+    if terminal == "dark":
+        payload["terminal"] = "dark"
+    return config._write_json_atomic(target, payload)
 
 
 def _qt_color_scheme_variant() -> str | None:

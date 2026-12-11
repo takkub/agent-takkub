@@ -266,9 +266,11 @@ from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 # fallback and degrades safely with no QGuiApplication yet.)
 from . import cockpit_theme, theme_settings  # noqa: E402
 
+cockpit_theme.set_terminal_follow(theme_settings.load_terminal() == "follow")
 cockpit_theme.apply_variant(theme_settings.resolve_variant(theme_settings.load()))
 
 from .main_window import MainWindow  # noqa: E402
+from .pty_session import wait_for_teardowns  # noqa: E402
 from .update_worker import try_silent_self_update  # noqa: E402
 
 
@@ -835,9 +837,7 @@ def _install_signal_handlers(window: MainWindow) -> None:
                 if pane.session is not None:
                     try:
                         pane.mark_expected_exit()
-                        # wait=True: finish taskkill /T inline before exit so the
-                        # process tree can't be orphaned by a half-run daemon.
-                        pane.session.terminate(wait=True)
+                        pane.session.terminate()
                     except Exception:
                         pass
         # Planted AGENTS.md/GEMINI.md must not outlive the cockpit — an IDE
@@ -852,6 +852,12 @@ def _install_signal_handlers(window: MainWindow) -> None:
             pass
         try:
             window.cli.close()
+        except Exception:
+            pass
+        # One bounded wait for all the kills started above, so a half-run
+        # daemon thread can't orphan a process tree.
+        try:
+            wait_for_teardowns()
         except Exception:
             pass
 
@@ -1263,8 +1269,9 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:
         _boot_log(f"[gil-handoff] not applied: {e!r}")
     try:
-        from . import cached_read
+        from . import auto_resume, cached_read
 
+        auto_resume.warm_cache()  # #1085: its reads never touch disk on the UI thread
         cached_read.serve_stale_on_ui_thread()
     except Exception as e:
         _boot_log(f"[cached-read] ui-thread mode not applied: {e!r}")
@@ -1333,6 +1340,12 @@ def main(argv: list[str] | None = None) -> int:
     # instance icon) — no need to duplicate the icon_path probe here.
 
     _configure_webengine_profile()
+    try:  # TAKKUB_WEB_DIALOGS=1: QMessageBox helpers drawn as HTML (Qt original on failure)
+        from . import dialog_web
+
+        dialog_web.install()
+    except Exception:
+        pass
     # Segoe UI ships on Windows; on macOS it is absent, which triggers a
     # costly font-alias scan + fallback at startup. Pick the native UI font
     # per platform (both branches present so neither OS is left out).
@@ -1342,7 +1355,16 @@ def main(argv: list[str] | None = None) -> int:
         _ui_family = "Helvetica Neue"
     else:
         _ui_family = "sans-serif"
-    f = QFont(_ui_family, 10)
+    # Design-system UI font (Inter + Noto Sans Thai, bundled, OFL) at the
+    # mockup's 13px; the platform family above is only the fallback.
+    try:
+        from . import cockpit_theme as _ct
+
+        _ui_family = str(_ct.ensure_fonts_loaded().get("sans") or _ui_family)
+    except Exception:
+        pass
+    f = QFont(_ui_family)
+    f.setPixelSize(13)
     app.setFont(f)
 
     # Single-instance guard: refuse to open a second cockpit window.
@@ -1404,11 +1426,11 @@ def main(argv: list[str] | None = None) -> int:
                 pass
             QMessageBox.warning(
                 None,
-                "agent-takkub already running",
-                f"A cockpit window is already open (port {existing_port}{pid_str}).\n\n"
-                "Close the existing window before starting a new one.\n\n"
-                "If the old window is unresponsive, use Task Manager to end\n"
-                "the 'pythonw.exe' process and try again.",
+                "agent-takkub เปิดอยู่แล้ว",
+                f"มีหน้าต่าง cockpit เปิดอยู่แล้ว (พอร์ต {existing_port}{pid_str})\n\n"
+                "ปิดหน้าต่างเดิมก่อนเปิดใหม่\n\n"
+                "ถ้าหน้าต่างเดิมไม่ตอบสนอง ให้จบ process 'pythonw.exe'\n"
+                "ใน Task Manager แล้วลองใหม่",
             )
             return 1
 
@@ -1462,11 +1484,11 @@ def main(argv: list[str] | None = None) -> int:
                 _boot_log("[single-instance] lock still held after kill — showing dialog")
                 QMessageBox.warning(
                     None,
-                    "agent-takkub already running",
-                    "A cockpit window is already open.\n\n"
-                    "Close the existing window before starting a new one.\n\n"
-                    "If the old window is unresponsive, use Task Manager to end\n"
-                    "the 'pythonw.exe' process and try again.",
+                    "agent-takkub เปิดอยู่แล้ว",
+                    "มีหน้าต่าง cockpit เปิดอยู่แล้ว\n\n"
+                    "ปิดหน้าต่างเดิมก่อนเปิดใหม่\n\n"
+                    "ถ้าหน้าต่างเดิมไม่ตอบสนอง ให้จบ process 'pythonw.exe'\n"
+                    "ใน Task Manager แล้วลองใหม่",
                 )
                 return 1
         else:
@@ -1475,11 +1497,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             QMessageBox.warning(
                 None,
-                "agent-takkub already running",
-                "A cockpit window is already open.\n\n"
-                "Close the existing window before starting a new one.\n\n"
-                "If the old window is unresponsive, use Task Manager to end\n"
-                "the 'pythonw.exe' process and try again.",
+                "agent-takkub เปิดอยู่แล้ว",
+                "มีหน้าต่าง cockpit เปิดอยู่แล้ว\n\n"
+                "ปิดหน้าต่างเดิมก่อนเปิดใหม่\n\n"
+                "ถ้าหน้าต่างเดิมไม่ตอบสนอง ให้จบ process 'pythonw.exe'\n"
+                "ใน Task Manager แล้วลองใหม่",
             )
             return 1
 
@@ -1509,9 +1531,9 @@ def main(argv: list[str] | None = None) -> int:
                         pass
                     QMessageBox.warning(
                         None,
-                        "agent-takkub already running",
-                        f"A cockpit window is already open on port {existing_port}{pid_str} for {config.DATA_HOME}.\n\n"
-                        "Close the existing window before starting a new one.",
+                        "agent-takkub เปิดอยู่แล้ว",
+                        f"มีหน้าต่าง cockpit เปิดอยู่แล้วที่พอร์ต {existing_port}{pid_str} สำหรับ {config.DATA_HOME}\n\n"
+                        "ปิดหน้าต่างเดิมก่อนเปิดใหม่",
                     )
                     return 1
 

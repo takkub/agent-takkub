@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import bg_pool, cockpit_theme, performance_settings
+from . import bg_pool, cockpit_theme, performance_settings, web_chrome
 from .agent_pane_model import AgentPaneModel
 from .config import RUNTIME_DIR
 from .pty_session import PtySession
@@ -359,7 +359,10 @@ class AgentPane(QFrame):
         # restore last font size for this role (updated by _save_font_size
         # on every fontSizeChanged emission — wheel zoom, Ctrl+0, or the
         # +/-/reset header buttons)
-        self._current_font_pt = self._FONT_SIZE_DEFAULT_PT
+        self._current_font_pt = self._default_font_pt()
+        if web_chrome.active():
+            # the mockup's ~12.5px terminal text; a size the user saved still wins
+            self._terminal.set_default_font_pt(self._current_font_pt)
         self._restore_font_size()
 
         root.addWidget(header)
@@ -380,9 +383,32 @@ class AgentPane(QFrame):
             locked_input = getattr(self._terminal, "lockedInput", None)
             if hasattr(locked_input, "connect"):
                 locked_input.connect(self._move_locked_input_to_composer)
+            self._composer_spacing = 10
             root.addSpacing(10)
             root.addWidget(self.composer)
             bg_pool.submit(lambda: prune_attachments(RUNTIME_DIR))
+        self._header_widget = header
+        self.set_web_chrome(web_chrome.active())
+
+    def set_web_chrome(self, on: bool) -> None:
+        """Web chrome (web_chrome.py) draws this pane's header and the Lead's
+        input bar; the terminal stack stays. The widgets are only hidden, so
+        their logic (state dot, token label, composer signals) keeps running
+        and the Qt chrome can be restored on fallback."""
+        self._header_widget.setVisible(not on)
+        if hasattr(self._terminal, "set_web_ui"):  # test doubles lack it
+            self._terminal.set_web_ui(on)
+        if self.composer is not None:
+            self.composer.setVisible(not on)
+        sheet = self._stylesheet()
+        if on:
+            # the page draws the 10px terminal frame; the pane itself is flat
+            css = self.role.name.replace("#", "-")
+            sheet += (
+                f"#pane_{css} {{ background-color: {cockpit_theme.TERMINAL_BG};"
+                " border: none; border-radius: 0; }"
+            )
+        self.setStyleSheet(sheet)
 
     def _set_lead_terminal_mode(self, unlocked: bool) -> None:
         """Switch the Lead between composer input and direct CLI input."""
@@ -1230,15 +1256,27 @@ class AgentPane(QFrame):
     _FONT_SIZE_DEFAULT_PT = 10
 
     def _settings_key(self) -> str:
-        return f"pane/{self.role.name}/font_pt"
+        return f"pane/{self.role.name}/font_pt{self._font_key_suffix()}"
+
+    @staticmethod
+    def _font_key_suffix() -> str:
+        # The web chrome has its own (smaller) default look, so the size the
+        # user set in the Qt window must not carry over into it — and vice versa.
+        return "_web" if web_chrome.active() else ""
 
     def _nudge_font_size(self, delta: int) -> None:
         """+/- button handler. Clamping happens inside set_font_point_size
         (same clamp the Ctrl/Cmd+wheel path already applies)."""
         self._terminal.set_font_point_size(self._current_font_pt + delta)
 
+    # Web chrome (mockup: ~12.5px terminal text) starts smaller than the Qt look.
+    _FONT_SIZE_DEFAULT_PT_WEB = 9
+
+    def _default_font_pt(self) -> int:
+        return self._FONT_SIZE_DEFAULT_PT_WEB if web_chrome.active() else self._FONT_SIZE_DEFAULT_PT
+
     def _reset_font_size(self) -> None:
-        self._terminal.set_font_point_size(self._FONT_SIZE_DEFAULT_PT)
+        self._terminal.set_font_point_size(self._default_font_pt())
 
     def _restore_font_size(self) -> None:
         s = QSettings("agent-takkub", "cockpit")
@@ -1247,7 +1285,7 @@ class AgentPane(QFrame):
             # No size recorded for this exact role yet — fall back to the
             # most recent zoom from any pane, so a newly spawned pane picks
             # up where the user last left the font (Ctrl/Cmd+wheel zoom).
-            v = s.value(self._FONT_SIZE_DEFAULT_KEY)
+            v = s.value(self._FONT_SIZE_DEFAULT_KEY + self._font_key_suffix())
         if v is None:
             return
         try:
@@ -1260,7 +1298,7 @@ class AgentPane(QFrame):
         self._current_font_pt = int(size)
         s = QSettings("agent-takkub", "cockpit")
         s.setValue(self._settings_key(), int(size))
-        s.setValue(self._FONT_SIZE_DEFAULT_KEY, int(size))
+        s.setValue(self._FONT_SIZE_DEFAULT_KEY + self._font_key_suffix(), int(size))
 
     # ──────────────────────────────────────────────────────────────
     # clear pane view — wipes xterm.js scrollback without touching the

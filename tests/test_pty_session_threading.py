@@ -9,7 +9,10 @@ concurrent feed+read can't crash. See docs/cockpit-freeze-rca-2026-05-29.md.
 from __future__ import annotations
 
 import threading
+import time
 from unittest.mock import MagicMock
+
+import pytest
 
 import agent_takkub.pty_session as pty_mod
 from agent_takkub.pty_session import PtySession
@@ -210,3 +213,37 @@ def test_resize_is_thread_safe_with_feed() -> None:
     for t in threads:
         t.join()
     assert not errors, f"resize/feed race raised: {errors!r}"
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_terminate_does_not_wait_for_a_slow_tree_kill(monkeypatch, platform) -> None:
+    """Closing a pane froze the UI 9.5 s behind `taskkill /T` on a busy box."""
+    import psutil
+
+    killed = threading.Event()
+
+    def _slow_kill(*_args, **_kwargs) -> None:
+        time.sleep(0.5)
+        killed.set()
+
+    def _no_psutil(_pid):
+        raise psutil.NoSuchProcess(_pid)
+
+    monkeypatch.setattr(pty_mod.sys, "platform", platform)
+    monkeypatch.setattr(psutil, "Process", _no_psutil)
+    monkeypatch.setattr(pty_mod.subprocess, "run", _slow_kill)
+    monkeypatch.setattr(pty_mod.os, "getpgid", lambda pid: pid, raising=False)
+    monkeypatch.setattr(pty_mod.os, "killpg", _slow_kill, raising=False)
+    monkeypatch.setattr("signal.SIGKILL", 9, raising=False)
+    s = PtySession(cols=80, rows=24)
+    s._pid = 4242
+
+    started = time.monotonic()
+    s.terminate()
+
+    assert time.monotonic() - started < 0.2
+    assert not killed.is_set()
+    assert s.terminate_requested is True
+    # App shutdown's single bounded wait covers the kill in flight.
+    assert pty_mod.wait_for_teardowns(5.0)
+    assert killed.is_set()

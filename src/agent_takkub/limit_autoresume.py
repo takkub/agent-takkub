@@ -1202,6 +1202,7 @@ class AutoResumeMixin:
                 "assign_ts",
                 "budget_task_text",
                 "task_spec_confirmation_digest",
+                "worktree",
             )
         }
         # A CLI-specific model/effort from the exhausted provider can make

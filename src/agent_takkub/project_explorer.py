@@ -129,6 +129,58 @@ def project_roots(project_name: str) -> dict[str, Path]:
     return {label: _safe_resolve(Path(p)) for label, p in (proj.get("paths") or {}).items()}
 
 
+def item_at(explorer: ProjectExplorer, row_id: str) -> QTreeWidgetItem | None:
+    """The tree item for a `file_rows` id ("0/3/1" = child indices)."""
+    item = explorer.tree.invisibleRootItem()
+    for part in row_id.split("/"):
+        if not part.isdigit() or int(part) >= item.childCount():
+            return None
+        item = item.child(int(part))
+    return item
+
+
+def file_rows(explorer: ProjectExplorer) -> list[dict]:
+    """What the tree shows right now (expanded branches only), as plain data for
+    the web chrome."""
+    rows: list[dict] = []
+
+    def walk(parent: QTreeWidgetItem, prefix: str, depth: int) -> None:
+        for i in range(parent.childCount()):
+            item = parent.child(i)
+            if item.isHidden():
+                continue
+            rid = f"{prefix}{i}"
+            if item.data(0, _PLACEHOLDER_ROLE):
+                kind = "loading"
+            elif item.data(0, _CHANGES_HEADER_ROLE) or item.data(0, _CHANGES_GROUP_ROLE):
+                kind = "header"
+            elif item.data(0, _CHANGE_ROW_ROLE):
+                kind = "change"
+            elif depth == 0:
+                kind = "root"
+            else:
+                kind = "dir" if item.data(0, _IS_DIR_ROLE) else "file"
+            brush = item.data(0, Qt.ItemDataRole.ForegroundRole)
+            color = brush.color().name() if brush is not None else ""
+            plain = cockpit_theme.TEXT_SECONDARY.lower()
+            rows.append(
+                {
+                    "id": rid,
+                    "name": item.text(0),
+                    "depth": depth,
+                    "kind": kind,
+                    "open": item.isExpanded(),
+                    "path": item.data(0, _PATH_ROLE) or "",
+                    "color": "" if color == plain else color,
+                }
+            )
+            if item.isExpanded():
+                walk(item, rid + "/", depth + 1)
+
+    walk(explorer.tree.invisibleRootItem(), "", 0)
+    return rows
+
+
 class ProjectExplorer(QWidget):
     fileActivated = pyqtSignal(str)  # double-click on a file — absolute path
     # Single click on a CHANGES-section row — absolute path (phase 4).
@@ -430,7 +482,11 @@ class ProjectExplorer(QWidget):
     # ------------------------------------------------------------------
     def _on_context_menu(self, pos) -> None:
         item = self.tree.itemAt(pos)
-        if item is None or item.data(0, _PLACEHOLDER_ROLE):
+        if item is not None:
+            self.show_menu_for(item, self.tree.viewport().mapToGlobal(pos))
+
+    def show_menu_for(self, item: QTreeWidgetItem, global_pos) -> None:
+        if item.data(0, _PLACEHOLDER_ROLE):
             return
         path_str = item.data(0, _PATH_ROLE)
         if not path_str:
@@ -441,7 +497,7 @@ class ProjectExplorer(QWidget):
             return  # shouldn't happen (path came from our own listing) — refuse, don't crash
         is_dir = bool(item.data(0, _IS_DIR_ROLE))
         menu = self._build_context_menu(path, is_dir)
-        menu.exec(self.tree.viewport().mapToGlobal(pos))
+        menu.exec(global_pos)
 
     def _build_context_menu(self, path: Path, is_dir: bool) -> QMenu:
         """Split out from `_on_context_menu` so tests can inspect the menu

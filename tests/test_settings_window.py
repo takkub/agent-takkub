@@ -2612,7 +2612,7 @@ class TestTeamPresetView:
         dlg.deleteLater()
 
     def test_team_size_cards_use_painted_dots_not_tofu_prone_glyphs(self) -> None:
-        """2026-07-24 design review #4: IBM Plex Sans/Mono don't ship "○"/
+        """2026-07-24 design review #4: Inter/JetBrains Mono don't ship "○"/
         "●" — the radio indicator must be a painted `cockpit_theme.color_dot`
         widget, never that text glyph (this file's OWN role dots already
         dodge this; the team-size card radio must too)."""

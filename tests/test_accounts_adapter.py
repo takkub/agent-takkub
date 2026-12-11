@@ -9,6 +9,7 @@ login-pane launch spec.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -205,6 +206,64 @@ class TestGeminiLoginStatus:
         )
         st = accounts_adapter.login_status("gemini", "", is_default=True)
         assert st.state == accounts_adapter.LOGGED_IN
+
+
+class _Proc:
+    def __init__(self, code: int, out: str = "") -> None:
+        self.returncode, self.stdout = code, out
+
+
+def _fake_security(monkeypatch: pytest.MonkeyPatch, outcome) -> None:
+    """Stand in for the macOS `security` CLI (both keychain readers use it)."""
+
+    def run(cmd, **_kw):
+        assert cmd[:2] == ["security", "find-generic-password"]
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(cmd, 5)
+        return outcome
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+_TOKEN = json.dumps({"token": {"access_token": "x"}, "claudeAiOauth": {"accessToken": "x"}})
+_KEYCHAIN_CASES = [
+    (_Proc(0, _TOKEN), accounts_adapter.LOGGED_IN),
+    (_Proc(44), accounts_adapter.LOGGED_OUT),
+    ("timeout", accounts_adapter.UNKNOWN),
+    (_Proc(36), accounts_adapter.UNKNOWN),  # locked keychain
+    (_Proc(128), accounts_adapter.UNKNOWN),  # user pressed Deny
+]
+
+
+@pytest.mark.parametrize(("outcome", "expected"), _KEYCHAIN_CASES)
+def test_gemini_keychain_only_item_not_found_means_logged_out(monkeypatch, outcome, expected):
+    from agent_takkub import provider_usage
+
+    # conftest may stub the reader; restore the real dispatch to `security`.
+    monkeypatch.setattr(
+        provider_usage,
+        "_read_gemini_keyring_secret",
+        lambda: provider_usage._read_macos_keychain_secret("gemini", "antigravity"),
+    )
+    _fake_security(monkeypatch, outcome)
+    assert accounts_adapter.gemini_login_status().state == expected
+
+
+@pytest.mark.parametrize(("outcome", "expected"), _KEYCHAIN_CASES)
+@pytest.mark.parametrize("stub_file", [False, True])
+def test_claude_keychain_only_item_not_found_means_logged_out(
+    monkeypatch, tmp_path, outcome, expected, stub_file
+):
+    from agent_takkub import limit_status
+
+    if stub_file:
+        (tmp_path / ".credentials.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(limit_status, "shared_plan", lambda _d: None)
+    monkeypatch.setattr(accounts_adapter, "_claude_plan_from_usage_cache", lambda _d: (None, ""))
+    _fake_security(monkeypatch, outcome)
+    status = accounts_adapter.claude_login_status(tmp_path, is_default=True)
+    assert status.state == expected
 
 
 class TestProjectsBySelection:

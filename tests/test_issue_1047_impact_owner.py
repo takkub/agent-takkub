@@ -86,6 +86,22 @@ def test_a_shard_defers_its_roles_checks_to_a_sibling_by_name():
     assert "missing for backend#1: queue-mode" in _check(plan, [mine], "backend#1")
 
 
+def test_a_base_pane_defers_a_check_its_sibling_pane_already_passed_1082():
+    """#1082: `frontend` and `frontend#2` shared one plan; the base pane was
+    rejected for a check the sibling had already passed."""
+    plan = _plan()
+    mine = _passed("api-mode")
+    sibling = {"id": "queue-mode", "status": "pending", "limitation": "backend#2 passed it"}
+    assert "queue-mode is not passed" in _check(plan, [mine, sibling], "backend")
+    ev = _evidence(plan, [mine, sibling])
+    assert (
+        validate_evidence(
+            plan, ev, task_id="t1", revision="abc", role="backend", sibling_passed={"queue-mode"}
+        )
+        == ""
+    )
+
+
 def test_checker_positions_are_one_owner_and_an_unnamed_role_owns_everything():
     plan = _plan()
     assert checks_owned_by(plan, "reviewer") == {"export-audio"}

@@ -200,7 +200,7 @@ class TestStopTreeKill:
 
         killed = {}
         monkeypatch.setattr(tunnel, "_tree_kill", lambda pid: killed.setdefault("pid", pid))
-        t.stop()
+        t.stop(wait=True)
         assert killed["pid"] == 9999
         assert t._proc is None
 
@@ -719,7 +719,7 @@ class TestPidFileWriteAndClear:
         t = tunnel.Tunnel(cfg, public_url="", port=8899)
         t._proc = _FakeProc(pid=4242)
 
-        t.stop()
+        t.stop(wait=True)
 
         assert not tunnel._PID_FILE.exists()
 
@@ -733,7 +733,7 @@ class TestPidFileWriteAndClear:
         t = tunnel.Tunnel(cfg, public_url="", port=8899)
         t._proc = _FakeProc(pid=4242)
 
-        t.stop()
+        t.stop(wait=True)
 
         assert tunnel._PID_FILE.exists()
         assert json.loads(tunnel._PID_FILE.read_text(encoding="utf-8"))["pid"] == 9999

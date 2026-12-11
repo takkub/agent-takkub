@@ -15,12 +15,15 @@ These tests pin down:
 
 from __future__ import annotations
 
+import os
+import tomllib
 from unittest.mock import MagicMock, patch
 
 import pytest
 from PyQt6.QtCore import QCoreApplication
 
 from agent_takkub.orchestrator import Orchestrator
+from agent_takkub.provider_spec import PROVIDER_REGISTRY
 
 TEST_PROJECT = "codexargvtest"
 
@@ -125,18 +128,16 @@ def _spawn_codex_and_capture_argv(
 
 
 def _assert_windows_codex_trust_and_policy(argv):
-    # On a case-sensitive host the resolved path may already be lowercase,
-    # so the duplicate lowercase trust override is unnecessary.
     config_values = [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "-c"]
     # #961: the pane cheatsheet (developer_instructions) is checked on its own.
     config_values = [v for v in config_values if not v.startswith("developer_instructions=")]
     # #990: the update-check opt-out rides with the autonomy flags, first.
     assert config_values[0] == "check_for_update_on_startup=false"
     config_values = config_values[1:]
-    trust_values = [value for value in config_values if value.startswith("projects.'")]
-    assert 1 <= len(trust_values) <= 2
-    assert all(value.endswith('\'.trust_level="trusted"') for value in trust_values)
-    assert config_values[len(trust_values) :] == [
+    # #1092: exactly one `projects=` inline table — a second would replace it.
+    assert config_values[0].startswith("projects={ '")
+    assert config_values[0].endswith("' = { trust_level = 'trusted' } }")
+    assert config_values[1:] == [
         "model_reasoning_effort=high",
         "mcp_servers={}",
         "features.plugins=false",
@@ -153,7 +154,7 @@ def test_windows_codex_trust_assertion_accepts_lowercase_host_path():
             "-c",
             "check_for_update_on_startup=false",
             "-c",
-            "projects.'/tmp/project'.trust_level=\"trusted\"",
+            "projects={ '/tmp/project' = { trust_level = 'trusted' } }",
             "-c",
             "model_reasoning_effort=high",
             "-c",
@@ -162,6 +163,27 @@ def test_windows_codex_trust_assertion_accepts_lowercase_host_path():
             "features.plugins=false",
         ]
     )
+
+
+def test_codex_trust_keeps_dotted_paths_out_of_the_config_key(tmp_path):
+    """#1092/#1090: codex splits a `-c` key on every '.', and a second
+    `-c projects=` replaces the first — one table, paths in the value only."""
+    root = tmp_path / "john.t"
+    cwd = root / "app.v2"
+    cwd.mkdir(parents=True)
+    quoted = tmp_path / "o'brien"
+
+    argv = PROVIDER_REGISTRY["codex"].trust_argv(str(root), str(cwd), str(quoted))
+
+    assert argv[0] == "-c" and len(argv) == 2
+    key, value = argv[1].split("=", 1)
+    assert key == "projects"
+    assert '"' not in value  # survives the Windows codex.cmd shim
+    projects = tomllib.loads(argv[1])["projects"]
+    expected = {os.path.realpath(p) for p in (root, cwd)}
+    assert set(projects) == expected | {p.lower() for p in expected}
+    assert all(entry == {"trust_level": "trusted"} for entry in projects.values())
+    assert PROVIDER_REGISTRY["codex"].trust_argv(str(quoted)) == ()
 
 
 class TestCodexArgvNetworkAccess:
@@ -193,7 +215,7 @@ class TestCodexArgvNetworkAccess:
         assert argv[:2] == ["codex", "--dangerously-bypass-approvals-and-sandbox"]
         assert not any("takkub_lead" in str(value) for value in argv)
         assert not any("windows.sandbox" in str(value) for value in argv)
-        assert any('trust_level="trusted"' in str(value) for value in argv)
+        assert any("trust_level = 'trusted'" in str(value) for value in argv)
 
     def test_unrestricted_lead_keeps_legacy_argv(self, qapp, monkeypatch, tmp_path):
         argv = _spawn_codex_and_capture_argv(

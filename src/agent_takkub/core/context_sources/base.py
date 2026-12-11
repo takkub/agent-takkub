@@ -33,8 +33,7 @@ def wrap_untrusted_reference(text: str, provenance: str) -> str:
     return f"{header}\n{text}\n### END UNTRUSTED REFERENCE"
 
 
-# `02_OPENVIKING_STRICT_SCOPE.md` — the GLOBAL sentinel matches the one
-# `vault_mirror._MOC_PROJECT_ID` already uses for cross-project MOC pages;
+# `02_OPENVIKING_STRICT_SCOPE.md` — the GLOBAL sentinel for cross-project records;
 # kept here as the single canonical spelling every context source can
 # import instead of re-inventing the string. `WORKSPACE_ID` is
 # the single-tenant placeholder the V2 schema reserves a field for

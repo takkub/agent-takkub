@@ -543,154 +543,6 @@ def check_mini_browser() -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# [graft] — NanoNets graft CLI (code-intelligence: symbol search / call-graph)
-# ---------------------------------------------------------------------------
-
-
-def _graft_store_size_finding() -> Finding:
-    """[graft/store-size] — surface `graft-graphs/` live-store size without
-    making the user run `takkub disk` separately. Read-only: reuses
-    `disk_usage.scan_graft_graphs`, the same aggregation `takkub disk` and
-    `takkub prune` already rely on, so the oversized-store threshold (H1,
-    2026-08-05 cross-OS audit) stays defined in exactly one place.
-    """
-    from . import disk_usage
-    from .config import DATA_HOME
-
-    gg = disk_usage.scan_graft_graphs(DATA_HOME)
-    live_mb = gg["live_bytes"] / (1024 * 1024)
-    if gg["live_count"] == 0:
-        return Finding("graft", "store-size", Status.INFO, "no graph built yet for any project")
-    if gg["oversized_live"]:
-        names = ", ".join(Path(e["path"]).name[:12] for e in gg["oversized_live"][:3])
-        return Finding(
-            "graft",
-            "store-size",
-            Status.WARN,
-            f"{gg['live_count']} live store(s), {live_mb:.0f} MB total — "
-            f"{len(gg['oversized_live'])} over the size-warning threshold ({names}...)",
-            "takkub disk  for detail, then takkub prune --include-live to reclaim",
-        )
-    return Finding(
-        "graft",
-        "store-size",
-        Status.OK,
-        f"{gg['live_count']} live store(s), {live_mb:.0f} MB total",
-    )
-
-
-def check_graft() -> list[Finding]:
-    """Check/install the global ``graft`` CLI (NanoNets code-intelligence tool).
-
-    Separate from the graft MCP server (``shared_dev_tools.GRAFT_MCP``,
-    launched ephemerally per-pane via ``npx -y @nanonets/graft@<pin> mcp`` —
-    no install needed there). This checks the CLI binary a human/agent runs
-    directly (``graft build``, ``graft ask``, ``graft skeleton``, ...).
-    Pilot findings: ``docs/audit/2026-08-05-graft-pilot.md``.
-
-    Like ``check_mini_browser``, normal doctor runs stay read-only;
-    ``takkub doctor --fix`` installs it when missing. graft is shared
-    dev-tool infra, not a role/pane provider, so it does NOT require
-    ``--install-providers``. Never runs ``graft init`` — that would
-    overwrite the cockpit's own ``.claude/settings.json`` + statusline.
-
-    Node >= 20 is graft's real ``engines.node`` floor — stricter than the
-    cockpit's own Node baseline (WARN-only below 20, FAIL only below 18 —
-    see system_baseline.py), so a machine that clears ``check_runtime``
-    with just a WARN can still be too old for graft. Flagged here
-    explicitly instead of failing silently at install/build time.
-
-    Never blocks on a missing graph: a project that hasn't run
-    ``graft build`` yet gets graceful empty answers (confirmed in the
-    pilot — no crash/hang), so this only nudges toward running it.
-    """
-    from .shared_dev_tools import _GRAFT_MCP_VERSION
-
-    findings: list[Finding] = []
-
-    node = shutil.which("node")
-    if node:
-        rc, ver = _run(["node", "--version"])
-        if rc == 0 and ver:
-            try:
-                major = int(ver.lstrip("v").split(".")[0])
-            except ValueError:
-                major = 0
-            if 0 < major < 20:
-                findings.append(
-                    Finding(
-                        "graft",
-                        "node-version",
-                        Status.WARN,
-                        f"node {ver} — graft requires Node >= 20 (cockpit min is 18)",
-                        "upgrade Node.js to 20+ from nodejs.org",
-                    )
-                )
-
-    from .graft_store import local_graft_cli
-
-    graft = shutil.which("graft.cmd") or shutil.which("graft") or local_graft_cli()
-    if graft:
-        rc, out = _run([graft, "--version"])
-        version = out.strip() if rc == 0 else ""
-        if version and version != _GRAFT_MCP_VERSION:
-            findings.append(
-                Finding(
-                    "graft",
-                    "cli",
-                    Status.WARN,
-                    f"{version}  {graft}  (pinned: {_GRAFT_MCP_VERSION})",
-                    f"npm install -g @nanonets/graft@{_GRAFT_MCP_VERSION}  — match the pinned version",
-                )
-            )
-        else:
-            findings.append(
-                Finding("graft", "cli", Status.OK, f"{version or '(unknown)'}  {graft}")
-            )
-        findings.append(
-            Finding(
-                "graft",
-                "graph",
-                Status.INFO,
-                "a project that hasn't run `graft build` yet returns empty-but-valid "
-                "answers (not a crash) — run `graft build` in that project's root first",
-            )
-        )
-        findings.append(_graft_store_size_finding())
-        return findings
-
-    npm = shutil.which("npm.cmd") or shutil.which("npm")
-    if not npm:
-        findings.append(
-            Finding(
-                "graft",
-                "cli",
-                Status.SKIP,
-                "graft not found; npm is unavailable",
-                f"install Node.js, then run `npm install -g @nanonets/graft@{_GRAFT_MCP_VERSION}`",
-            )
-        )
-        return findings
-
-    def _install() -> tuple[bool, str]:
-        from .graft_store import install_graft_cli
-
-        return install_graft_cli(npm)
-
-    findings.append(
-        Finding(
-            "graft",
-            "cli",
-            Status.WARN,
-            "graft CLI not found — code-intelligence checks unavailable",
-            f"`takkub doctor --fix` or `npm install -g @nanonets/graft@{_GRAFT_MCP_VERSION}`",
-            auto_fix=_install,
-        )
-    )
-    return findings
-
-
-# ---------------------------------------------------------------------------
 # [arch] — Apple Silicon Rosetta / native-arm64 shell hygiene (macOS only)
 # ---------------------------------------------------------------------------
 
@@ -3128,13 +2980,13 @@ def format_ram_report(resp: dict | None) -> str:
     return "\n".join(lines)
 
 
-# #364 lever 4: a graft-only pane's full node/mcp chain (npx bootstrap + cmd
-# wrapper + the actual `graft mcp` server) measured ~180MB on a real Windows
+# #364 lever 4: a pane with one small stdio MCP (npx bootstrap + cmd
+# wrapper + the server itself) measured ~180MB on a real Windows
 # machine (2026-08-23 audit, docs/audit/2026-08-23-364-lever4-mcp-node.md).
 # A single browser MCP (playwright or chrome-devtools) starts in the
 # several-hundred-MB range on its own server process alone, and climbs past
 # 1GB once its own Chromium/GPU/renderer subtree is counted. 350MB sits
-# comfortably above the graft-only baseline (so a normal graft-only code
+# comfortably above that baseline (so a normal code
 # role never trips this) while still well below where a legitimate
 # browser-MCP role (qa/critic/designer) always lands — so a hit here is
 # either a browser-role pane actively mid-test (expected, not a bug) or a
@@ -3888,92 +3740,6 @@ def _auto_migrate_boot_findings() -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
-# [obsidian]
-# ---------------------------------------------------------------------------
-
-
-def check_obsidian() -> list[Finding]:
-    """[obsidian/*] — vault presence, canonical-metadata coverage (#365
-    phase 8, `10_OBSIDIAN_HARDENING.md`), persistent dedup index size, and
-    the default-deny indexing boundary. Opt-in only via `takkub doctor
-    --obsidian` (never part of `run_all_checks()`'s default tuple) — most
-    installs have no vault configured, and that is expected, not broken.
-    """
-    try:
-        from .obsidian_boundary import ALLOWLIST_PREFIXES, DENYLIST_PREFIXES
-        from .obsidian_dedup import count as dedup_count
-        from .vault_mirror import _resolve_vault_dir
-    except Exception as e:
-        return [Finding("obsidian", "modules", Status.INFO, f"obsidian modules unavailable: {e}")]
-
-    vault = _resolve_vault_dir()
-    if vault is None:
-        return [
-            Finding(
-                "obsidian",
-                "vault",
-                Status.INFO,
-                "no vault found (checked $TAKKUB_VAULT_DIR and ~/second-brain, neither has a "
-                "01-Projects/ folder) — the vault mirror is opt-in; this is expected on most "
-                "machines",
-            )
-        ]
-
-    findings = [Finding("obsidian", "vault", Status.OK, str(vault))]
-
-    scanned = 0
-    missing = 0
-    for sub in ("01-Projects", "02-Areas"):
-        d = vault / sub
-        if not d.is_dir():
-            continue
-        for md in d.rglob("*.md"):
-            scanned += 1
-            try:
-                text = md.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            if not text.startswith("---\n") or "knowledge_id:" not in text:
-                missing += 1
-
-    if scanned == 0:
-        findings.append(Finding("obsidian", "canonical-metadata", Status.INFO, "no notes yet"))
-    elif missing == 0:
-        findings.append(
-            Finding(
-                "obsidian",
-                "canonical-metadata",
-                Status.OK,
-                f"{scanned} note(s), all carry canonical frontmatter",
-            )
-        )
-    else:
-        findings.append(
-            Finding(
-                "obsidian",
-                "canonical-metadata",
-                Status.WARN,
-                f"{missing}/{scanned} note(s) predate canonical metadata (#365 phase 8)",
-                fix_hint="opt-in only, never automatic — "
-                "`python -m agent_takkub.obsidian_backfill <project>`",
-            )
-        )
-
-    findings.append(
-        Finding("obsidian", "dedup-index", Status.OK, f"{dedup_count()} knowledge_id(s) tracked")
-    )
-    findings.append(
-        Finding(
-            "obsidian",
-            "boundary",
-            Status.OK,
-            f"allow={list(ALLOWLIST_PREFIXES)} deny={list(DENYLIST_PREFIXES)}",
-        )
-    )
-    return findings
-
-
-# ---------------------------------------------------------------------------
 # [context]
 # ---------------------------------------------------------------------------
 
@@ -4095,6 +3861,12 @@ def check_rtk_ripgrep() -> list[Finding]:
     if shutil.which("rg") or shutil.which("rg.exe"):
         return []  # already resolvable — rtk never hits the fallback path
 
+    # #1081: rtk 1.3.0 runs grep/read without ripgrep and prints nothing
+    # (checked against the real binary, rg absent). Only older builds warn.
+    version = rtk_helper.rtk_version()
+    if version is not None and version >= (1, 3, 0):
+        return []
+
     if sys.platform == "win32":
         install_hint = "winget install BurntSushi.ripgrep.MSVC"
     elif sys.platform == "darwin":
@@ -4143,7 +3915,6 @@ def run_all_checks() -> list[Finding]:
         ("check_npm_registry", check_npm_registry),
         ("check_runtime", check_runtime),
         ("check_mini_browser", check_mini_browser),
-        ("check_graft", check_graft),
         ("check_installed_integrity", check_installed_integrity),
         ("check_capability_skill_store", check_capability_skill_store),
         ("check_memory_index_size", check_memory_index_size),

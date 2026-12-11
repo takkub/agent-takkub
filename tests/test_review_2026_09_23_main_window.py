@@ -52,11 +52,6 @@ def _isolate(monkeypatch, tmp_path: pathlib.Path):
         "QSettings",
         lambda *_a, **_k: QSettings(ini, QSettings.Format.IniFormat),
     )
-    # _on_tab_switched kicks a background graph build for the project —
-    # never in a test.
-    import agent_takkub.graft_autobuild as graft_autobuild
-
-    monkeypatch.setattr(graft_autobuild, "ensure_project_graph_async", lambda _name: None)
     finalize = stop_timers_after(monkeypatch, ProjectNav, "_pending_timer")
     yield
     finalize()

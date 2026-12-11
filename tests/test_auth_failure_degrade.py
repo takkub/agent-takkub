@@ -202,6 +202,8 @@ class TestRecoverAuthFailedPaneDegradesImmediately:
             settled.append(kwargs["on_settled"])
 
         with (
+            # No other provider ready: a failed claude has nowhere else to go.
+            patch("agent_takkub.provider_config.pick_substitute_provider", return_value=None),
             patch.object(orch, "close"),
             patch.object(orch, "spawn", side_effect=spawn),
             patch.object(
@@ -226,6 +228,38 @@ class TestRecoverAuthFailedPaneDegradesImmediately:
         assert "qa login ไม่ผ่าน → ย้ายไป claude แล้ว งานส่งต่อให้แล้ว" in body
         assert "not signed in" in body
         assert orch._ps(_exit_key("P", "qa")).pending_auth_recovery is None
+
+    def test_replacement_pane_keeps_the_task_provenance_1083(self, orch: Orchestrator) -> None:
+        qa = _pane(_auth_failed_session(), provider="gemini")
+        orch._panes_by_project["P"] = {"lead": _pane(_live_session()), "qa": qa}
+        key = _exit_key("P", "qa")
+        before = orch._ps(key)
+        before.last_assigned_task = "run tests"
+        before.task_id = "031b04ab" * 4
+        before.backlog_id = "3b48c188"
+        before.assign_ts = 123.0
+        before.requires_commit_on_done = True
+        before.worktree = {"path": "wt"}
+
+        with (
+            patch.object(
+                orch, "close", side_effect=lambda *_a, **_kw: orch._pane_state.pop(key, None)
+            ),
+            patch.object(orch, "spawn", return_value=(True, "ok")),
+            patch.object(orch, "_send_when_ready"),
+            patch("agent_takkub.lead_inbox._log_event"),
+        ):
+            orch._recover_auth_failed_pane(
+                "qa", "P", qa, "run tests", provider="gemini", reason="not signed in"
+            )
+
+        after = orch._pane_state[key]
+        assert after is not before
+        assert after.task_id == "031b04ab" * 4
+        assert after.backlog_id == "3b48c188"
+        assert after.assign_ts == 123.0
+        assert after.requires_commit_on_done is True
+        assert after.worktree == {"path": "wt"}
 
     def test_failed_respawn_reports_failure_without_success_notice(
         self, orch: Orchestrator

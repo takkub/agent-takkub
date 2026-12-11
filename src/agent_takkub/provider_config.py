@@ -33,6 +33,7 @@ to pick up changes (no live reload in v1).
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from collections.abc import Iterable
@@ -461,10 +462,144 @@ def _provider_cli_installed_uncached(provider: str) -> bool:
     return True
 
 
+_LOGGED_OUT_CACHE: dict[str, tuple[float, bool]] = {}
+_LOGGED_OUT_TTL_S = 60.0
+
+
+# Providers with a credential store we can read before spawning
+# (`accounts_adapter.login_status`). opencode/cursor have no confirmed
+# location: nothing is guessed for them, they are only skipped after their
+# own screen showed a login wall (`mark_auth_failed`).
+_PRESPAWN_AUTH_PROBES: tuple[str, ...] = (CLAUDE, CODEX, GEMINI)
+
+# Env keys that authenticate a CLI without any credential file.
+_AUTH_ENV_KEYS: dict[str, tuple[str, ...]] = {
+    CLAUDE: (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+    ),
+    CODEX: ("OPENAI_API_KEY", "CODEX_API_KEY"),
+}
+
+# provider -> time its own screen showed it was not signed in.
+_AUTH_FAILED_SEEN: dict[str, float] = {}
+_AUTH_FAILED_TTL_S = 600.0
+
+
+def mark_auth_failed(provider: str) -> None:
+    """Remember that *provider*'s pane just showed a login wall, so failover
+    does not walk straight back onto it (#1083). In memory, expires after
+    `_AUTH_FAILED_TTL_S`; touches no credential or setting."""
+    name = str(provider or "").strip().lower()
+    if name in VALID_PROVIDERS:
+        _AUTH_FAILED_SEEN[name] = time.time()
+
+
+def _seen_auth_failed(provider: str) -> bool:
+    return time.time() - _AUTH_FAILED_SEEN.get(provider, 0.0) < _AUTH_FAILED_TTL_S
+
+
+def _known_logged_out(provider: str) -> bool:
+    """True only when we can PROVE *provider* has no login on this machine.
+
+    #1083: a queued task fell over to gemini (agy) on a machine where it had
+    never signed in, and sat on Google's OAuth menu. Anything short of proof
+    (unreadable store, Credential Manager / Keychain only, API key or custom
+    backend, no probe for this provider) answers False. Cached: the keyring
+    read is a subprocess on macOS."""
+    if provider not in _PRESPAWN_AUTH_PROBES:
+        return False
+    now = time.time()
+    hit = _LOGGED_OUT_CACHE.get(provider)
+    if hit is not None and now - hit[0] < _LOGGED_OUT_TTL_S:
+        return hit[1]
+    try:
+        out = _probe_logged_out(provider)
+    except Exception:
+        out = False
+    _LOGGED_OUT_CACHE[provider] = (now, out)
+    return out
+
+
+def _probe_logged_out(provider: str) -> bool:
+    """Every account home of *provider* reports "no login" (read-only)."""
+    from . import accounts_adapter
+
+    if provider == GEMINI:
+        return accounts_adapter.gemini_login_status().state == accounts_adapter.LOGGED_OUT
+    if any(os.environ.get(k) for k in _AUTH_ENV_KEYS.get(provider, ())):
+        return False
+    from . import user_profile
+
+    # The CLI's own home counts too: an installed cockpit's isolated home is
+    # only filled from it at spawn time.
+    native = Path.home() / f".{provider}"
+    homes: list[tuple[str, bool]] = [("", True), (str(native), True)]
+    homes += [
+        (p["config_dir"], False)
+        for p in user_profile.profiles_for_provider(provider)
+        if p["name"] != user_profile.DEFAULT_PROFILE and p["config_dir"]
+    ]
+    for config_dir, is_default in homes:
+        status = accounts_adapter.login_status(provider, config_dir, is_default=is_default)
+        if status.state != accounts_adapter.LOGGED_OUT:
+            return False
+        if config_dir:
+            home = Path(config_dir)
+        elif provider == CODEX:
+            from .codex_helper import codex_home
+
+            home = codex_home()
+        else:
+            home = user_profile._DEFAULT_CONFIG_DIR
+        if _has_custom_auth(provider, home):
+            return False
+    return True
+
+
+def _has_custom_auth(provider: str, home: Path) -> bool:
+    """A setup under *home* that logs in without the usual credential file."""
+    if provider == CLAUDE and (home / "takkub-claude-auth.json").is_file():
+        return True
+    name, needles = (
+        ("config.toml", ("cli_auth_credentials_store", "model_provider"))
+        if provider == CODEX
+        else ("settings.json", ("apiKeyHelper", "CLAUDE_CODE_USE_", "ANTHROPIC_"))
+    )
+    try:
+        text = (home / name).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any(n in text for n in needles)
+
+
+def _configured_unusable(provider: str) -> bool:
+    """A role's own CLI is known not to be signed in. The screen-observed
+    memory is ignored for claude/codex: one account failing says nothing
+    about the account another project spawns with."""
+    if _known_logged_out(provider):
+        return True
+    return provider not in (CLAUDE, CODEX) and _seen_auth_failed(provider)
+
+
+def pick_recovery_provider(failed: str, *, auth_failed: bool) -> str:
+    """Where a broken pane respawns: claude when it can take the task, else
+    the next ready provider on the ring, else claude (fails visibly)."""
+    failed = str(failed or "").strip().lower()
+    claude_failed_auth = auth_failed and failed == CLAUDE
+    if not claude_failed_auth and _provider_available(CLAUDE) and not _known_logged_out(CLAUDE):
+        return CLAUDE
+    return pick_substitute_provider({failed, CLAUDE}, after=failed) or CLAUDE
+
+
 def pick_substitute_provider(exclude: Iterable[str], after: str | None = None) -> str | None:
     """The next provider on `PROVIDER_RING` after `after` (wrapping) that is
-    not in `exclude`, is enabled+installed and is not recorded quota-hit
-    right now — or `None` when nothing qualifies. Pure aside from the
+    not in `exclude`, is enabled+installed, not known to be signed out and not
+    recorded quota-hit right now — or `None` when nothing qualifies. Pure aside from the
     `_provider_available`/`provider_state` reads: no logging, no notice;
     callers that need those wrap this (`effective_provider_for` for the
     silent substitution, `provider_quota_skip_info` for the one-shot
@@ -483,6 +618,8 @@ def pick_substitute_provider(exclude: Iterable[str], after: str | None = None) -
         if not _provider_available(candidate):
             continue
         if not provider_state.is_quota_ready(candidate, now):
+            continue
+        if _known_logged_out(candidate) or _seen_auth_failed(candidate):
             continue
         return candidate
     return None
@@ -528,6 +665,10 @@ def effective_provider_for(role: str, project: str | None = None) -> str:
         # provider (and a loud spawn failure) when nothing qualifies — never
         # a silent swap onto a CLI that is not installed or was switched off.
         return pick_substitute_provider({desired}, after=desired) or desired
+    if role.lower().strip() != "lead" and _configured_unusable(desired):
+        # #1083: a teammate pane on a signed-out CLI only sits on its login
+        # menu. The Lead is interactive, so the user can sign in right there.
+        return pick_substitute_provider({desired}, after=desired) or desired
     if role.lower().strip() in FORCED_ROLES:
         return desired
     from . import provider_state
@@ -556,6 +697,8 @@ def provider_quota_skip_info(
     desired = provider_for(stripped, project)
     if desired == CLAUDE or not _provider_available(desired):
         return None
+    if stripped.lower().strip() != "lead" and _configured_unusable(desired):
+        return None  # `provider_unavailable_substitution_info` reports it
     if stripped.lower().strip() in FORCED_ROLES:
         return None
     from . import provider_state
@@ -588,7 +731,10 @@ def provider_unavailable_substitution_info(
     """
     stripped = re.sub(r"#\d+$", "", role or "")
     desired = provider_for(stripped, project)
-    if desired == CLAUDE or _provider_available(desired):
+    if desired == CLAUDE or (
+        _provider_available(desired)
+        and (stripped.lower().strip() == "lead" or not _configured_unusable(desired))
+    ):
         return None
     substitute = pick_substitute_provider({desired}, after=desired)
     if substitute is None or substitute == desired:
@@ -690,6 +836,10 @@ def assign_provider_override_warning(provider: str | None) -> str | None:
     normalized = str(provider or "").strip().lower()
     if not normalized or normalized == CLAUDE or normalized not in VALID_PROVIDERS:
         return None
+    if _configured_unusable(normalized):
+        return (
+            f"--provider '{normalized}' ดูเหมือนยังไม่ได้ login — จะเปิดตามที่สั่ง แต่ pane น่าจะค้างที่หน้า login"
+        )
     from . import provider_state
 
     if provider_state.is_quota_ready(normalized):

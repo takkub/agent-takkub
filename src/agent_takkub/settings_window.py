@@ -143,6 +143,7 @@ from . import (
     theme_settings,
     token_estimate,
     user_profile,
+    web_office,
 )
 from . import roles as roles_mod
 from .claude_auth_config import ClaudeAuthConfig, load_claude_auth, save_claude_auth
@@ -287,7 +288,7 @@ _NO_FOOTER_SAVE_VIEWS: frozenset[int] = frozenset(
 )
 
 # Design review 2026-07-24 #1 (ROOT CAUSE) — the mockup's nav glyphs
-# (⌘ ◇ ◉ ⊞ ✦ ♙) were ported 1:1 from the web mockup but IBM Plex Sans/Mono
+# (⌘ ◇ ◉ ⊞ ✦ ♙) were ported 1:1 from the web mockup but Inter/JetBrains Mono
 # don't ship those code points, so every nav item tofu'd (□) on this desktop
 # font stack. Swapped for resolution-independent SVG icons (precedent:
 # static/icons/ already backs the QComboBox/QSpinBox arrows the same way —
@@ -343,7 +344,7 @@ _VIEW_HEADERS: dict[int, tuple[str, str]] = {
     ),
     VIEW_KNOWLEDGE: (
         "Knowledge",
-        "Context Strategy + สถานะ Brain / Obsidian / Graft + credential เครื่องมือ design",
+        "Context Strategy + สถานะ Brain + credential เครื่องมือ design",
     ),
     VIEW_USAGE: (
         "Usage",
@@ -1728,6 +1729,7 @@ class SettingsWindow(
                         break
 
             pipeline_config.save(payload, self._project)
+            web_office.invalidate()
             self._pipeline_payload = pipeline_config.load(self._project)
 
             # #512 acceptance: hand-toggling a role here while the project
@@ -1815,13 +1817,13 @@ class SettingsWindow(
             _rollback()
             self._pipeline_payload = pipeline_config.load(self._project)
             QMessageBox.critical(
-                self, "Save failed", f"บันทึกไม่สำเร็จ (rolled back ทุก store ที่แก้ไปแล้ว): {e}"
+                self, "บันทึกไม่สำเร็จ", f"บันทึกไม่สำเร็จ (rolled back ทุก store ที่แก้ไปแล้ว): {e}"
             )
             return
         if dropped_effort_roles:
             QMessageBox.information(
                 self,
-                "Effort override cleared",
+                "ล้างค่า effort แล้ว",
                 "provider/model ปัจจุบันไม่รองรับ reasoning effort — ตัดค่า effort เดิมออกจาก: "
                 + ", ".join(dropped_effort_roles),
             )
@@ -2240,6 +2242,16 @@ class SettingsWindow(
         cockpit_theme.apply_variant(theme_settings.resolve_variant(mode))
         cockpit_theme.retheme_open_windows()
 
+    def _set_terminal_mode(self, mode: str) -> None:
+        """Write-through like the theme combo: pane terminals follow the theme
+        ("follow") or stay dark ("dark")."""
+        try:
+            theme_settings.save_terminal(mode)
+        except OSError:
+            pass  # same rule as the theme: still switch for this session
+        cockpit_theme.set_terminal_follow(mode != "dark")
+        cockpit_theme.retheme_open_windows()
+
     def _on_team_language_changed(self, _index: int) -> None:
         """Write-through (#621) — same live-apply pattern as the theme mode
         combo above. Only newly-spawned panes pick up the new directive
@@ -2545,7 +2557,7 @@ class SettingsWindow(
         )
         lay.addWidget(pane_note)
 
-        # A real painted dot, not a "○"/"●" text glyph — IBM Plex Sans/Mono
+        # A real painted dot, not a "○"/"●" text glyph — Inter/JetBrains Mono
         # don't ship those code points (2026-07-24 design review #4, same
         # tofu this file's other radio/dot indicators already dodge via
         # `cockpit_theme.color_dot`).
@@ -3179,6 +3191,9 @@ class SettingsWindow(
 
     def _on_delete_custom_role_clicked(self, role: str, row: QWidget) -> None:
         role_file = custom_roles.role_file_path(role)
+        from . import dialog_web
+
+        dialog_web.confirm_verb("ลบ role")
         confirm = QMessageBox.question(
             self,
             "Delete role",
@@ -3188,7 +3203,7 @@ class SettingsWindow(
         if confirm != QMessageBox.StandardButton.Yes:
             return
         if not custom_roles.delete_role(role):
-            QMessageBox.critical(self, "Delete failed", f"ลบ role '{role}' ไม่สำเร็จ")
+            QMessageBox.critical(self, "ลบไม่สำเร็จ", f"ลบ role '{role}' ไม่สำเร็จ")
             return
         roles_mod.unregister_role(role)
         self._role_toggles.pop(role, None)
@@ -3547,6 +3562,9 @@ class SettingsWindow(
             return
         body = _AGENT_TEMPLATE_HEADER_RE.sub("", text, count=1).strip()
         if self._nr_instructions.toPlainText().strip():
+            from . import dialog_web
+
+            dialog_web.confirm_verb("แทนที่")
             reply = QMessageBox.question(
                 self,
                 "แทนที่ Instructions?",
@@ -3990,9 +4008,7 @@ class SettingsWindow(
                 "panes to use the new settings."
             )
         except OSError as e:
-            QMessageBox.critical(
-                self, "Save failed", f"Couldn't write takkub-claude-auth.json:\n{e}"
-            )
+            QMessageBox.critical(self, "บันทึกไม่สำเร็จ", f"เขียน takkub-claude-auth.json ไม่ได้:\n{e}")
 
     def _users_auth_dir(self, profile_name: str) -> Path | None:
         """config_dir for *profile_name* (None → default ~/.claude)."""
@@ -4846,6 +4862,9 @@ class SettingsWindow(
         skill = next((s for s in self._catalog_skills if s.name == name), None)
         if skill is None:
             return
+        from . import dialog_web
+
+        dialog_web.confirm_verb("ลบ skill")
         confirm = QMessageBox.question(
             self,
             "Delete skill",
@@ -4854,7 +4873,7 @@ class SettingsWindow(
         if confirm != QMessageBox.StandardButton.Yes:
             return
         if not skill_scan.delete_skill(skill.path):
-            QMessageBox.critical(self, "Delete failed", f"ลบ skill '{skill.name}' ไม่สำเร็จ")
+            QMessageBox.critical(self, "ลบไม่สำเร็จ", f"ลบ skill '{skill.name}' ไม่สำเร็จ")
             return
         self._reload_skill_catalog()
 
@@ -4996,7 +5015,7 @@ class SettingsWindow(
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(
                 f"QPushButton {{ background: transparent; border: 1px solid {color};"
-                f" border-radius: 999px; color: {color}; padding: 3px 10px; font-weight: 600;"
+                f" border-radius: 9px; color: {color}; padding: 3px 10px; font-weight: 600;"
                 f" font-size: 11px; }}"
                 f"QPushButton:hover {{ background: rgba(255,255,255,0.06); }}"
             )
@@ -5089,7 +5108,7 @@ class SettingsWindow(
                 chip = QLabel("parallel", panel)
                 chip.setStyleSheet(
                     f"background: {cockpit_theme.PARALLEL_CHIP_BG}; border: 1px solid"
-                    f" {cockpit_theme.PARALLEL_CHIP_BORDER}; border-radius: 999px; color:"
+                    f" {cockpit_theme.PARALLEL_CHIP_BORDER}; border-radius: 9px; color:"
                     f" {cockpit_theme.PARALLEL_CHIP_TEXT}; padding: 2px 8px; font-size: 11px;"
                     f" font-weight: 600;"
                 )
@@ -5125,7 +5144,7 @@ class SettingsWindow(
                 role_disabled = not self._pipeline_role_enabled(role)
                 color = cockpit_theme.TEXT_MUTED if role_disabled else base_color
                 pill = QWidget(panel)
-                pill.setStyleSheet("background: rgba(255,255,255,0.05); border-radius: 999px;")
+                pill.setStyleSheet("background: rgba(255,255,255,0.05); border-radius: 9px;")
                 pill_lay = QHBoxLayout(pill)
                 pill_lay.setContentsMargins(8, 3, 4, 3)
                 pill_lay.setSpacing(4)
@@ -5168,7 +5187,7 @@ class SettingsWindow(
                 # 2026-09-08 design review: was a literal ASCII "v" doing
                 # double duty as a flowchart arrow. U+2193 (↓), not the
                 # more obvious ▼/▾ triangle glyphs — pixel/glyph-coverage
-                # check against the bundled IBM Plex fonts showed neither
+                # check against the bundled Inter fonts showed neither
                 # triangle is actually present (renders as a tofu box),
                 # while U+2193 is.
                 conn = QLabel("↓ wait for all", self._pb_hops_container)
@@ -5351,7 +5370,10 @@ class SettingsWindow(
         tpl = next((t for t in self._pipeline_payload["templates"] if t["id"] == tid), None)
         if tpl is None or tpl.get("builtin"):
             return
-        confirm = QMessageBox.question(self, "Delete template", f"ลบ template '{tpl['name']}'?")
+        from . import dialog_web
+
+        dialog_web.confirm_verb("ลบ template")
+        confirm = QMessageBox.question(self, "ลบ template", f"ลบ template '{tpl['name']}'?")
         if confirm != QMessageBox.StandardButton.Yes:
             return
         self._pipeline_payload["templates"] = [
@@ -5369,8 +5391,9 @@ class SettingsWindow(
         re-read it back so built-in-hop-normalization stays in sync."""
         try:
             pipeline_config.save(self._pipeline_payload, self._project)
+            web_office.invalidate()
         except OSError as e:
-            QMessageBox.critical(self, "Save failed", str(e))
+            QMessageBox.critical(self, "บันทึกไม่สำเร็จ", str(e))
             return False
         self._pipeline_payload = pipeline_config.load(self._project)
         return True

@@ -649,13 +649,6 @@ _TYPING_ENTER_DELAY_MS = 200
 _PASTE_PER_KB_DELAY_MS = 150
 _PASTE_MAX_ENTER_DELAY_MS = 3000
 
-# ── hot.md cadence ────────────────────────────────────────────────────────────
-# How often the orchestrator rewrites `<vault>/hot.md`. The hot file is
-# a low-stakes status snapshot — open Obsidian, see what cockpit is
-# doing right now — so the cadence trades freshness for write churn.
-# A minute is plenty: the panes themselves render to xterm in real time.
-_HOT_MD_INTERVAL_MS = 60_000
-
 
 # ── functions ─────────────────────────────────────────────────────────────────
 
@@ -1404,8 +1397,22 @@ _VERIFY_FAIL_APPENDIX = (
     "ถ้า verify/test **ไม่ผ่าน** (fail / regression / blocking issue): รายงานด้วย\n"
     '      takkub done --fail "<สรุป fail + root cause ถ้ารู้>"\n'
     "แทน `takkub done` ปกติ → Lead จะเสนอ fix loop ให้อัตโนมัติ "
-    "(ผ่านหมด = `takkub done` ปกติ)"
+    "(ผ่านหมด = `takkub done` ปกติ · **ผ่านแต่มีข้อสังเกต** ที่ไม่ขวางการใช้งาน = "
+    "`takkub done` ปกติเช่นกัน เขียนข้อสังเกตในโน้ต ไม่ใช้ `--fail`)"
 )
+
+# #1080: the verdict a checker wrote on its STATUS line. "PASS พร้อมข้อสังเกต"
+# is a pass; "PASS → FAIL" / "PASS บางส่วน, ไม่ผ่าน …" is not.
+_STATUS_PASS_RE = re.compile(
+    r"^\s*(?:\[[^\]\n]*\]\s*)*STATUS\s*[:：]\s*\**\s*PASS(?:ED)?\b(?P<rest>[^\n·]*)",
+    re.IGNORECASE,
+)
+
+
+def note_status_is_pass(note: str) -> bool:
+    """True when *note* opens with a ``STATUS: PASS`` line that names no failure."""
+    m = _STATUS_PASS_RE.match(note or "")
+    return bool(m) and not re.search(r"fail|ไม่ผ่าน|block", m.group("rest"), re.IGNORECASE)
 
 
 _REPORT_RULES_MARKER = "------ กติกา report ------"
@@ -1823,101 +1830,6 @@ def _render_daily_digest(
     return "\n".join(lines)
 
 
-def _render_hot_md(
-    panes_by_project: dict[str, dict[str, str]],
-    active_project_name: str | None,
-    recent_sessions: list[tuple[str, str, str]],
-    now: datetime,
-    hook_counts: dict[str, int] | None = None,
-    friction: dict[str, int] | None = None,
-) -> str:
-    """Compose the body of `<vault>/hot.md` — the "what's happening
-    right now in cockpit" snapshot the user opens to orient themselves.
-
-    Inputs are plain values (no Pane / PtySession refs) so this can be
-    unit-tested without spinning up Qt. `panes_by_project` is
-    `{project: {role: state}}`. `recent_sessions` is a list of
-    `(project, role, filename)` tuples — most recent first.
-    `hook_counts` is `{hook_bucket: count}` from
-    `chatlog_scanner.count_hook_fires` — surfaces noisy hooks
-    (GateGuard, cost-critical, loop-warning, etc.) so the user can
-    spot which hook is more annoying than useful and decide whether
-    to mute it via ECC_DISABLED_HOOKS.
-    """
-    lines: list[str] = []
-    lines.append("# Hot — cockpit live state")
-    lines.append("")
-    lines.append(f"_Last updated: {now.isoformat(timespec='seconds')}_")
-    lines.append("")
-
-    if active_project_name:
-        lines.append(f"**Active project:** `{active_project_name}`")
-    else:
-        lines.append("**Active project:** _(none — projects.json `active` unset)_")
-    lines.append("")
-
-    if not panes_by_project:
-        lines.append("## Panes")
-        lines.append("")
-        lines.append("_No projects open in cockpit._")
-        lines.append("")
-    else:
-        lines.append("## Panes")
-        lines.append("")
-        for project in sorted(panes_by_project):
-            lines.append(f"### `{project}`")
-            roles = panes_by_project[project]
-            if not roles:
-                lines.append("- _(no panes)_")
-            else:
-                for role in sorted(roles):
-                    lines.append(f"- **{role}** — {roles[role]}")
-            lines.append("")
-
-    lines.append("## Recent `takkub done` (last 10)")
-    lines.append("")
-    if not recent_sessions:
-        lines.append("_(no done events this session)_")
-    else:
-        for project, role, fname in recent_sessions[:10]:
-            lines.append(f"- `{project}` · **{role}** · {fname}")
-    lines.append("")
-
-    # Hook noise meter — only render the section when there's
-    # something to report so a quiet day doesn't get a wall of zeros.
-    if hook_counts:
-        lines.append("## Hook noise today")
-        lines.append("")
-        # Loudest hook first so the eye lands on the worst offender.
-        for hook, count in sorted(hook_counts.items(), key=lambda kv: kv[1], reverse=True):
-            lines.append(f"- **{hook}** — {count}")
-        lines.append("")
-
-    # Friction heatmap — surface "user corrected claude" and
-    # "claude retried the same tool 3+ times" so the user sees
-    # where workflow was rough. Same omit-when-empty rule.
-    if friction and any(friction.values()):
-        lines.append("## Friction today")
-        lines.append("")
-        c = int(friction.get("corrections", 0))
-        r = int(friction.get("tool_retries", 0))
-        if c:
-            lines.append(f"- **user corrections** — {c}")
-        if r:
-            lines.append(f"- **tool retry storms** — {r}")
-        lines.append("")
-
-    lines.append("---")
-    lines.append("")
-    lines.append(
-        "_Auto-written by agent-takkub orchestrator every "
-        f"{_HOT_MD_INTERVAL_MS // 1000}s. Edit-safe target is the project "
-        "page; this file is overwritten on each tick._"
-    )
-    lines.append("")
-    return "\n".join(lines)
-
-
 def _project_root_dir(project: str) -> pathlib.Path | None:
     """The project's own root — the common parent directory of every path
     configured for `project` (mirrors the "common parent" step of
@@ -2121,6 +2033,74 @@ def cwd_validation_error(cwd: str, project: str, role_name: str) -> str | None:
     )
 
 
+# #1083: everything that ties a pane to its assignment (ledger id and with it
+# the impact plan, backlog card, done() gates, worktree). `close()` pops the
+# PaneState, so a close→respawn onto any provider has to carry these across.
+TASK_PROVENANCE_FIELDS: tuple[str, ...] = (
+    "task_id",
+    "last_assigned_task_file",
+    "last_assigned_scope",
+    "backlog_id",
+    "assign_ts",
+    "budget_task_text",
+    "task_spec_confirmation_digest",
+    "auto_chain",
+    "requires_commit_on_done",
+    "shard_total",
+    "pipeline_run_id",
+    "assign_base_sha",
+    "assign_git_root",
+    "assign_dirty_snapshot",
+    "assign_non_git",
+    "distinct_from",
+    "plan_fanout",
+    "worktree",
+)
+
+
+def task_provenance(ps) -> dict:
+    """The set values of `TASK_PROVENANCE_FIELDS` on *ps* (may be None)."""
+    out = {}
+    for name in TASK_PROVENANCE_FIELDS:
+        value = getattr(ps, name, None)
+        if value is not None and value != "" and value is not False and value != 0:
+            out[name] = value
+    return out
+
+
+def restore_task_provenance(ps, snapshot: dict) -> None:
+    for name, value in snapshot.items():
+        setattr(ps, name, value)
+
+
+def pane_output_tail(session, max_lines: int = 15) -> list[str]:
+    """Last non-blank screen lines of a pane (stdout and stderr share the PTY),
+    clipped and secret-redacted for events.log. Never raises."""
+    try:
+        lines = [str(ln).rstrip() for ln in session.display_lines()]
+        tail = [ln[:200] for ln in lines if ln.strip()][-max_lines:]
+        from .secret_redact import redact_secrets
+
+        text, _names = redact_secrets("\n".join(tail), inline=True)
+        return text.split("\n") if text else []
+    except Exception:
+        return []
+
+
+# #1092: how a CLI words its own refusal to run, at the start of a line.
+_EXIT_ERROR_RE = re.compile(
+    r"^\W*(?:error\b|fatal\b|unknown configuration field|unexpected argument)", re.IGNORECASE
+)
+
+
+def exit_error_line(tail: list[str]) -> str:
+    """The last error line on screen (with the line it wraps onto), or ""."""
+    for i in range(len(tail) - 1, -1, -1):
+        if _EXIT_ERROR_RE.match(tail[i]):
+            return " ".join(ln.strip() for ln in tail[i : i + 2])[:240]
+    return ""
+
+
 # #422 item 1 — closed vocabulary for WHY a watchdog recovery fired. Every
 # `*_pane_recover` event carries exactly one of these in `reason` so
 # `takkub ma` / auto-issue can bucket recoveries without re-deriving the
@@ -2322,11 +2302,10 @@ def _resolve_project_memory(cwd: str | None, project_ns: str | None = None) -> p
     """
     if project_ns:
         try:
-            from .project_memory import central_memory_md, sync
+            from .project_memory import synced_memory_md
 
-            sync(project_ns, cwd=cwd)
-            mem = central_memory_md(project_ns)
-            if mem.exists():
+            mem = synced_memory_md(project_ns, cwd=cwd)
+            if mem is not None:
                 return mem
         except Exception:
             import logging

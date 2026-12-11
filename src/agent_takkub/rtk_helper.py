@@ -64,6 +64,30 @@ def find_rtk_binary() -> str | None:
     return None
 
 
+def rtk_version() -> tuple[int, ...] | None:
+    """`(1, 3, 0)` from `rtk --version`, or None when it cannot be read."""
+    binary = find_rtk_binary()
+    if not binary:
+        return None
+    import re
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            [binary, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", out or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
 def rtk_binary_available() -> bool:
     """True when the `rtk` CLI is reachable, either via PATH or a known
     install location. See `find_rtk_binary` for the search order."""

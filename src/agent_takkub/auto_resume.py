@@ -15,9 +15,13 @@ provider to reroute to) logic live in the `AutoResumeMixin`
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
+from . import cached_read
 from .provider_config import PROVIDER_RING
+
+_log = logging.getLogger(__name__)
 
 # How many park→wake cycles are allowed per pane for its CURRENT assigned
 # task before giving up and leaving it to the Lead. Reset whenever a fresh
@@ -131,28 +135,44 @@ def _park_fallback_path() -> Path:
     return SETTINGS_HOME / "park-fallback.json"
 
 
+def _read_doc(path: Path) -> dict:
+    """Parsed settings file, {} when missing/corrupt. Cached (#1085): these
+    are read on the Qt main thread, which never waits on the disk here."""
+    try:
+        data = cached_read.read_cached(path, json.loads, missing={}, ui_nowait=True)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_doc(path: Path, data: dict) -> None:
+    """Atomic write, then re-read so the new value is visible at once — also
+    on the Qt thread, which would otherwise answer the default until the pool
+    had read the file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    cached_read.invalidate(path)
+    with cached_read.sync_reads():
+        _read_doc(path)
+
+
+def warm_cache() -> None:
+    """Prime the settings reads at boot, before the Qt thread stops reading."""
+    _read_doc(_park_fallback_path())
+    _read_doc(_quota_policy_path())
+
+
 def park_fallback_enabled() -> bool:
     """True unless the user has explicitly turned the park-as-last-resort
     fallback off in Settings. Missing/corrupt file -> True (safe default)."""
-    path = _park_fallback_path()
-    if not path.exists():
-        return True
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return True
-    if not isinstance(data, dict):
-        return True
-    return bool(data.get("enabled", True))
+    return bool(_read_doc(_park_fallback_path()).get("enabled", True))
 
 
 def set_park_fallback_enabled(flag: bool) -> None:
     """Persist the park-as-last-resort toggle."""
-    path = _park_fallback_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps({"enabled": bool(flag)}, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _write_doc(_park_fallback_path(), {"enabled": bool(flag)})
 
 
 # ── Quota policy & provider exclusions (#791, #798) ─────────────────────────
@@ -164,6 +184,38 @@ def _quota_policy_path() -> Path:
     from .config import SETTINGS_HOME
 
     return SETTINGS_HOME / "quota-policy.json"
+
+
+def _set_policy_key(key: str, value: object, project: str | None) -> None:
+    """Write one policy key: into the project's `quota_reroute` block when
+    *project* is given, else into the global `quota-policy.json`. A project
+    write never falls back to the global file — that would silently apply one
+    project's choice to all of them."""
+    if project:
+        from .config import load_projects, save_projects_json
+
+        with cached_read.sync_reads():  # read-modify-write: no stale base
+            data = load_projects()
+        proj = data.get("projects", {}).get(project)
+        if not isinstance(proj, dict):
+            _log.warning("quota %s not saved: unknown project %r", key, project)
+            return
+        block = proj.get("quota_reroute")
+        if not isinstance(block, dict):
+            block = proj["quota_reroute"] = {}
+        block[key] = value
+        if not save_projects_json(data):
+            _log.warning("quota %s not saved for project %r", key, project)
+        return
+    path = _quota_policy_path()
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        existing = {}
+    if not isinstance(existing, dict):
+        existing = {}
+    existing[key] = value
+    _write_doc(path, existing)
 
 
 def quota_policy(project: str | None = None) -> str:
@@ -184,17 +236,9 @@ def quota_policy(project: str | None = None) -> str:
                 return p_cfg["policy"]
         except Exception:
             pass
-    path = _quota_policy_path()
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("policy") in (
-                QUOTA_POLICY_REROUTE,
-                QUOTA_POLICY_PARK,
-            ):
-                return data["policy"]
-        except (OSError, json.JSONDecodeError):
-            pass
+    policy = _read_doc(_quota_policy_path()).get("policy")
+    if policy in (QUOTA_POLICY_REROUTE, QUOTA_POLICY_PARK):
+        return policy
     return QUOTA_POLICY_REROUTE
 
 
@@ -202,32 +246,7 @@ def set_quota_policy(policy: str, project: str | None = None) -> None:
     """Persist quota policy ('reroute' or 'park')."""
     if policy not in (QUOTA_POLICY_REROUTE, QUOTA_POLICY_PARK):
         policy = QUOTA_POLICY_REROUTE
-    if project:
-        try:
-            from .config import load_projects, save_projects
-
-            data = load_projects()
-            p = data.get("projects", {}).setdefault(project, {})
-            q = p.setdefault("quota_reroute", {})
-            q["policy"] = policy
-            save_projects(data)
-            return
-        except Exception:
-            pass
-    path = _quota_policy_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = {}
-    if path.exists():
-        try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(existing, dict):
-                existing = {}
-        except Exception:
-            existing = {}
-    existing["policy"] = policy
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _set_policy_key("policy", policy, project)
 
 
 def quota_exclude_providers(project: str | None = None) -> set[str]:
@@ -244,15 +263,11 @@ def quota_exclude_providers(project: str | None = None) -> set[str]:
                 excluded.update(str(x).strip().lower() for x in raw if str(x).strip())
         except Exception:
             pass
-    path = _quota_policy_path()
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                raw = data.get("exclude_providers") or []
-                excluded.update(str(x).strip().lower() for x in raw if str(x).strip())
-        except Exception:
-            pass
+    try:
+        raw = _read_doc(_quota_policy_path()).get("exclude_providers") or []
+        excluded.update(str(x).strip().lower() for x in raw if str(x).strip())
+    except TypeError:  # hand-edited non-list value
+        pass
     return excluded
 
 
@@ -261,32 +276,7 @@ def set_quota_exclude_providers(
 ) -> None:
     """Persist excluded providers list."""
     p_list = sorted(list({str(x).strip().lower() for x in providers if str(x).strip()}))
-    if project:
-        try:
-            from .config import load_projects, save_projects
-
-            data = load_projects()
-            p = data.get("projects", {}).setdefault(project, {})
-            q = p.setdefault("quota_reroute", {})
-            q["exclude_providers"] = p_list
-            save_projects(data)
-            return
-        except Exception:
-            pass
-    path = _quota_policy_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = {}
-    if path.exists():
-        try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(existing, dict):
-                existing = {}
-        except Exception:
-            existing = {}
-    existing["exclude_providers"] = p_list
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _set_policy_key("exclude_providers", p_list, project)
 
 
 _PARK_MAX_WAIT_KEY = "park_max_wait_min"
@@ -309,14 +299,7 @@ def park_max_wait_s(project: str | None = None) -> float:
         except Exception:
             pass
     if raw is None:
-        path = _quota_policy_path()
-        if path.exists():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    raw = data.get(_PARK_MAX_WAIT_KEY)
-            except (OSError, json.JSONDecodeError):
-                pass
+        raw = _read_doc(_quota_policy_path()).get(_PARK_MAX_WAIT_KEY)
     try:
         minutes = float(raw) if raw is not None else _PARK_MAX_WAIT_DEFAULT_MIN
     except (TypeError, ValueError):
@@ -351,45 +334,13 @@ def park_account_failover_enabled(project: str | None = None) -> bool:
                 return p_cfg[_ACCOUNT_FAILOVER_KEY]
         except Exception:
             pass
-    path = _quota_policy_path()
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get(_ACCOUNT_FAILOVER_KEY), bool):
-                return data[_ACCOUNT_FAILOVER_KEY]
-        except (OSError, json.JSONDecodeError):
-            pass
-    return False
+    flag = _read_doc(_quota_policy_path()).get(_ACCOUNT_FAILOVER_KEY)
+    return flag if isinstance(flag, bool) else False
 
 
 def set_park_account_failover_enabled(flag: bool, project: str | None = None) -> None:
     """Persist the park-time account-hop opt-in (global, or per project)."""
-    if project:
-        try:
-            from .config import load_projects, save_projects
-
-            data = load_projects()
-            p = data.get("projects", {}).setdefault(project, {})
-            q = p.setdefault("quota_reroute", {})
-            q[_ACCOUNT_FAILOVER_KEY] = bool(flag)
-            save_projects(data)
-            return
-        except Exception:
-            pass
-    path = _quota_policy_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = {}
-    if path.exists():
-        try:
-            existing = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(existing, dict):
-                existing = {}
-        except Exception:
-            existing = {}
-    existing[_ACCOUNT_FAILOVER_KEY] = bool(flag)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _set_policy_key(_ACCOUNT_FAILOVER_KEY, bool(flag), project)
 
 
 def account_switch_allowed(project: str | None = None) -> bool:

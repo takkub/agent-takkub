@@ -12,6 +12,7 @@ reached Lead through no path at all. See `spawn_engine._on_session_exit` /
 
 from __future__ import annotations
 
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -218,3 +219,53 @@ class TestPaneExitSnapshot:
 
         # The exited-notice must still have gone out despite the snapshot failing.
         lead_pane.session.write.assert_called_once()
+
+
+class TestExitDiagnosticAndCause:
+    def test_logs_task_provider_tail_and_states_the_cli_error_1083_1092(
+        self, orch: Orchestrator, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        monkeypatch.setattr(orch_mod, "RUNTIME_DIR", tmp_path)
+        lead_pane = _lead_pane()
+        orch._panes_by_project.setdefault(TEST_PROJECT, {})["lead"] = lead_pane
+        pane = MagicMock()
+        pane.state = "exited"
+        pane.session = None
+        pane.model.provider_name = "codex"
+        orch._panes_by_project[TEST_PROJECT]["backend"] = pane
+        key = _exit_key(TEST_PROJECT, "backend")
+        ps = orch._ps(key)
+        ps.task_id = "031b04ab" + "0" * 24
+        ps.backlog_id = "3b48c188"
+        orch._last_done_ts = {key: time.time() - 19}
+        dying = MagicMock()
+        dying.display_lines.return_value = [
+            "Error: unknown configuration field `projects.*.t/Developer/AI`",
+            "",
+        ]
+
+        with (
+            patch("agent_takkub.orchestrator.QTimer"),
+            patch("agent_takkub.orchestrator._log_event") as log_spy,
+        ):
+            orch._on_session_exit("backend", "/proj", TEST_PROJECT, session=dying, exit_code=1)
+
+        diag = [c for c in log_spy.call_args_list if c.args[0] == "pane_exit_diagnostic"]
+        assert len(diag) == 1
+        fields = diag[0].kwargs
+        assert fields["provider"] == "codex"
+        assert fields["exit_code"] == 1
+        assert fields["task_id"] == "031b04ab"
+        assert fields["backlog_id"] == "3b48c188"
+        assert 18 <= fields["since_done_s"] <= 25
+        assert fields["tail"] == ["Error: unknown configuration field `projects.*.t/Developer/AI`"]
+        written = lead_pane.session.write.call_args.args[0]
+        assert "unknown configuration field" in written
+        assert "ตายกลางงาน" not in written
+
+
+def test_exit_error_line_ignores_ordinary_output() -> None:
+    from agent_takkub.orchestrator_text import exit_error_line
+
+    assert exit_error_line(["2 tests passed", "handled the error case"]) == ""
+    assert exit_error_line(["Error: bad flag", "see --help"]) == "Error: bad flag see --help"

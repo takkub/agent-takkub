@@ -58,7 +58,7 @@ takkub eval add "<title>" --check "<cmd>" [--expected ..] [--cwd ..] [--backlog/
 takkub backlog import <file.md>                         # นำเข้าตาราง markdown (| title | detail | ... |) เป็นใบ backlog
 takkub close --role qa                                 # ปิด pane เดียว — 2.1.17: pane ไม่ปิดเองหลัง done แล้ว (นั่งรอ 30 นาที) assign role เดิมซ้ำ = paste เข้า session เดิม ไม่ boot ใหม่ · close เองเฉพาะจะเปลี่ยน provider/model หรือเลิกใช้ (เปลี่ยน worktree ระบบปิด+เปิดใหม่ให้เอง)
 takkub close-all                                       # ปิด teammate ทั้งหมด (Lead รอด)
-takkub end-session --note "<สรุป>"                     # เขียน session summary ลง runtime/sessions + vault mirror (ไม่มี teammate เหลือ → docker compose stack ของโปรเจคถูก down อัตโนมัติ #984)
+takkub end-session --note "<สรุป>"                     # เขียน session summary ลง runtime/sessions (ไม่มี teammate เหลือ → docker compose stack ของโปรเจคถูก down อัตโนมัติ #984)
 takkub compose-keep [--off]                            # user บอกให้เก็บ stack ของโปรเจคนี้ไว้ → ไม่ down อัตโนมัติ (ตอน end-session/ปิดแท็บ/deploy prod) จนกว่าจะ --off หรือ restart cockpit
 takkub qa-gate                                         # canonical gate (#325): venv-check → full pytest → ruff check src/tests/ → lint-imports, 1 table + exit code, report → `<DATA_HOME>/runtime/qa-reports/` (ไม่เขียนใน repo, #436) · pure-local (cockpit ปิดก็รันได้) · ทุก role/CI/มือ user เรียกตัวเดียวกัน — ห้ามพิมพ์ pytest/ruff/lint-imports ดิบ
 takkub qa-gate --auto                                  # #436: เลือก tier จาก git diff + พิมพ์เหตุผล — style/asset/i18n/md ล้วน = ไม่รัน test เลย (Node: typecheck เท่านั้น) · module logic = targeted tests ที่ map ได้ (Node #482: `jest --findRelatedTests`/`vitest related` เฉพาะไฟล์ที่แก้ ถ้ามี jest/vitest จริง — ไม่มี หรือมีแต่ script `verify` รวมทุกอย่างเป็นก้อนเดียว = narrow ไม่ได้ widen เป็น full พร้อมบอกเหตุผลตรงๆ, ไม่เงียบ; typecheck รันเต็มเสมอไม่ว่ากรณีไหน · targeted tier ที่ narrow ได้จริงไม่ต้องรอ full-gate lock เหมือน Python) · api/auth/schema/shared/tooling = full · clean tree ไม่มี diff เลย (#482): เทียบ `origin/<default-branch>..HEAD` ก่อน (จับ commit ที่ยัง unpushed ทั้งหมด ไม่ใช่แค่ commit ล่าสุด) ไม่มี remote = fallback `HEAD~1..HEAD` ไม่มีทั้งคู่ = tier "none" แนะนำรัน full ตรงๆ ในผลลัพธ์ ไม่ใช่เงียบข้ามแบบ style-only — **#485: รันโดย qa pane ครั้งเดียวตอนจบ batch** (หลัง qa เทสงานที่แก้ผ่านแล้ว ก่อน merge/push) — specialist ห้ามรัน gate เองก่อน `takkub done` (gate ต่อทุก done ทำเครื่อง user ค้าง)
@@ -111,17 +111,3 @@ takkub skills learned archive|revive <name> · archived · curate  # archive = �
 - **MCP servers + plugins ต่อ role = policy เดียว** (`~/.takkub/pane-tools.json` · module `pane_tools_policy.py`) — default: qa/critic/designer ได้ playwright + chrome-devtools, role อื่นไม่มี MCP เลย (ประหยัด ~15k tokens/pane) · ปรับได้ 3 ทาง: แก้ไฟล์ตรง / `takkub mcp|plugins ...` (mutation lead-only) / chip **👥 Team → MCP Matrix / Plugins Matrix** ใน status bar · มีผลกับ pane ที่ spawn ใหม่ทันที · **user-level `~/.claude.json` mcpServers ไม่เข้า pane เด็ดขาด** (`--strict-mcp-config` + `--setting-sources project,local`)
 - **MCP timeout** — `MCP_TOOL_TIMEOUT=180000` (3 นาที) inject ทุก pane โดย default — กัน browser MCP timeout 60s ที่ทำ Lighthouse audit/page load พังบ่อย override ที่ cockpit env ได้
 - **rtk CLI** — token-optimized wrappers (ดู `~/.claude/CLAUDE.md`)
-
-## Vault — โครงสร้าง + ที่ค้น (รายละเอียด)
-
-vault root ของโปรเจคนี้: `~/WebstormProjects/second-brain`
-
-**โครงสร้าง 3-tier (refactor 2026-06):** `99-Logs/` = volatile log (briefs, raw sessions) · `01-Projects/` = knowledge ที่ distill แล้ว · `04-Archive/` = post-mortem ถาวร
-
-**ค้นที่ไหน (เรียงตามความสด):**
-1. `<vault>/99-Logs/briefs/agent-takkub-<ts>.md` — resume brief สดสุด (transcript tail 20 exchanges ล่าสุด ต่อ session)
-2. `<vault>/01-Projects/agent-takkub/sessions/<ts>-<role>.md` — session summary ราย role (`takkub end-session` เขียน)
-3. `<vault>/04-Archive/agent-takkub/bugs/*.md` — bug post-mortem เก่า (root cause + fix)
-4. `<vault>/01-Projects/agent-takkub.md` — project page (ส่วนเขียนมืออาจ stale — cross-check กับ git log ก่อนเชื่อ)
-
-**ข้อจำกัด:** ` ```dataview ` block อ่านด้วย `Read` ตรงๆ เห็นแค่ query — ต้อง resolve ใช้ obsidian-vault MCP

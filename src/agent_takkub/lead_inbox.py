@@ -67,6 +67,8 @@ from .orchestrator_text import (
     _paste_payload,
     _sanitize_pane_text,
     recovery_snapshot,
+    restore_task_provenance,
+    task_provenance,
 )
 from .pipeline_executor import _split_shard
 from .pty_session import PtySession, WritePriority
@@ -3928,6 +3930,9 @@ class LeadInboxMixin:
             provider,
             reason,
         )
+        from .provider_config import mark_auth_failed
+
+        mark_auth_failed(provider)
         self._recover_broken_pane(role_name, project, pane, task, degrade=True, kind="auth_failure")
 
     def _recover_account_pending_pane(
@@ -3957,6 +3962,9 @@ class LeadInboxMixin:
         suggested remedy asks for: wait a bit and reassign, or switch
         provider — degrading to claude on respawn does the second for free.
         """
+        from .provider_config import mark_auth_failed
+
+        mark_auth_failed(provider)
         self._warn_lead_account_pending(role_name, self._resolve_project(project), provider, reason)
         self._recover_broken_pane(
             role_name, project, pane, task, degrade=True, kind="account_pending"
@@ -4031,6 +4039,10 @@ class LeadInboxMixin:
         snap_provider_override = getattr(_ps_snap, "provider_override", None) if _ps_snap else None
         snap_model_override = getattr(_ps_snap, "model_override", None) if _ps_snap else None
         snap_effort_override = getattr(_ps_snap, "effort_override", None) if _ps_snap else None
+        # #1083: the same assignment continues on the replacement pane — keep
+        # its task id / backlog card / done() gates / worktree.
+        snap_provenance = task_provenance(_ps_snap)
+        _failed_provider = getattr(getattr(pane, "model", None), "provider_name", None)
         # #422: closed-enum reason + bounded snapshot + recovery_id shared
         # with the `{kind}_pane_respawned` event below (see
         # orchestrator_text.RECOVERY_REASONS).
@@ -4080,7 +4092,14 @@ class LeadInboxMixin:
         def _do_respawn() -> None:
             ps = self._ps(key)
             ps.no_content_recover_attempts = snap_attempts + 1
-            ps.provider_override = "claude" if degrade else snap_provider_override
+            if degrade:
+                from .provider_config import pick_recovery_provider
+
+                ps.provider_override = pick_recovery_provider(
+                    _failed_provider, auth_failed=kind != "no_content"
+                )
+            else:
+                ps.provider_override = snap_provider_override
             ps.model_override = snap_model_override
             ps.effort_override = snap_effort_override
             ps.pending_auth_recovery = snap_auth_recovery
@@ -4091,6 +4110,7 @@ class LeadInboxMixin:
                 ps.last_assigned_task_file = snap_task_file
                 ps.last_assigned_scope = snap_scope
                 ps.subagent_fanout = snap_fanout
+                restore_task_provenance(ps, snap_provenance)
             ok, msg = self.spawn(role_name, cwd=cwd, project=project_ns, _from_auto_respawn=True)
             _log_event(
                 f"{kind}_pane_respawned",
@@ -4274,7 +4294,7 @@ class LeadInboxMixin:
             age_sec=round(age_sec, 1),
         )
 
-    def _warn_lead_respawn_capped(self, role_name: str, project: str) -> None:
+    def _warn_lead_respawn_capped(self, role_name: str, project: str, error_line: str = "") -> None:
         """Bug-3 fix: tell Lead that a teammate hit AUTO_RESPAWN_MAX and gave up.
 
         Without this notice the Lead never learns the pane is permanently down,
@@ -4318,11 +4338,13 @@ class LeadInboxMixin:
             f"(crash {auto_respawn_max} ครั้งติด) — pane ดับถาวรจนกว่า Lead จะ assign ใหม่ "
             f"ถ้า pane นี้อยู่ใน auto-chain verify hop อาจค้างได้ — ตรวจสอบ takkub list"
         )
+        if error_line:
+            msg += f"\nerror ล่าสุดบนจอ CLI: {error_line}"
         self._notify_lead(project_ns, msg, kind="respawn-capped")
         _log_event("respawn_capped_warned", role=role_name, project=project_ns)
 
     def _warn_lead_pane_exited(
-        self, role_name: str, project: str | None, exit_code: int | None
+        self, role_name: str, project: str | None, exit_code: int | None, error_line: str = ""
     ) -> None:
         """(#397) Tell Lead immediately whenever a pane's provider process
         exits unexpectedly — crash, OOM, user `/exit` — WITHOUT a preceding
@@ -4352,9 +4374,15 @@ class LeadInboxMixin:
         if not (lead and lead.session and lead.session.is_alive):
             return
         code_str = str(exit_code) if exit_code is not None else "?"
+        # #1092: when the CLI said why it quit, say that instead of guessing.
+        cause = (
+            f"CLI พิมพ์ error ก่อนออก: {error_line} —"
+            if error_line
+            else "process ตายกลางงาน (crash/OOM/`/exit`) ไม่ใช่ takkub close ปกติ"
+        )
         msg = (
             f"⚠️ [system] pane {role_name} exited (code {code_str}) without done-report — "
-            f"process ตายกลางงาน (crash/OOM/`/exit`) ไม่ใช่ takkub close ปกติ "
+            f"{cause} "
             f"เช็คด้วย takkub list — ถ้า auto-respawn อยู่รอรอบถัดไปได้ ไม่ก็ "
             f"assign {role_name} ใหม่ (issue #397)"
         )

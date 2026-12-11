@@ -658,7 +658,7 @@ def _add_end_session(sub: Any, c: ModuleType) -> None:
 
     ses = sub.add_parser(
         "end-session",
-        help="(lead) write session summary to runtime/sessions and vault mirror",
+        help="(lead) write session summary to runtime/sessions",
     )
     ses.add_argument("--note", default="", help="summary note (default: 'session ended')")
     ses.set_defaults(func=c.cmd_end_session)
@@ -1925,14 +1925,6 @@ def _add_doctor(sub: Any, c: ModuleType) -> None:
         action="store_true",
         help="also report V1/V2/mixed storage layout state (#309 Phase 8b); "
         "opt-in, off by default so plain `takkub doctor` is unchanged",
-    )
-    sdoc.add_argument(
-        "--obsidian",
-        action="store_true",
-        help="also report Obsidian vault hardening state (#365 phase 8): vault "
-        "presence, canonical-metadata coverage, persistent dedup index size, "
-        "default-deny indexing boundary; opt-in, off by default so plain "
-        "`takkub doctor` is unchanged",
     )
     sdoc.add_argument(
         "--pane",

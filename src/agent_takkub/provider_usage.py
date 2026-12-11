@@ -689,13 +689,21 @@ def _read_windows_credential_secret(target: str) -> str | None:
         advapi32.CredFree(cred_ptr)
 
 
+# `security find-generic-password` exit status for errSecItemNotFound.
+_SECURITY_ITEM_NOT_FOUND = 44
+# The item may well exist but could not be read; never a usable secret.
+KEYRING_UNREADABLE = ""
+
+
 def _read_macos_keychain_secret(service: str, account: str) -> str | None:
     """Raw secret of a macOS Keychain *generic password* item via the
     built-in `security` CLI (no new dependency) — the Darwin counterpart of
     `_read_windows_credential_secret`. Never verified against a real
-    Antigravity login (audit/dev machine is Windows-only) — any failure
-    here (binary missing, item not found, non-zero exit) is just another
-    "no live credential" miss, same as everywhere else in this path."""
+    Antigravity login (audit/dev machine is Windows-only).
+
+    None = `security` said the item does not exist (exit 44). Any other
+    failure (binary missing, timeout, locked keychain, access denied) is
+    `KEYRING_UNREADABLE`: still no token to use, but not proof of logout."""
     try:
         result = subprocess.run(
             ["security", "find-generic-password", "-s", service, "-a", account, "-w"],
@@ -708,11 +716,12 @@ def _read_macos_keychain_secret(service: str, account: str) -> str | None:
             creationflags=SUBPROCESS_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
+        return KEYRING_UNREADABLE
+    if result.returncode == _SECURITY_ITEM_NOT_FOUND:
         return None
     if result.returncode != 0:
-        return None
-    secret = result.stdout.strip()
-    return secret or None
+        return KEYRING_UNREADABLE
+    return result.stdout.strip() or KEYRING_UNREADABLE
 
 
 def _read_gemini_keyring_secret() -> str | None:
@@ -940,6 +949,8 @@ def _gemini_token_missing_reason() -> str:
     secret = _read_gemini_keyring_secret()
     if secret is None:
         return "ไม่พบ credential ใน keyring (ยังไม่เคย login Antigravity บนเครื่องนี้)"
+    if secret == KEYRING_UNREADABLE:
+        return "อ่าน keyring ไม่ได้ (ล็อก / ถูกปฏิเสธ / หมดเวลา)"
     parsed = _parse_gemini_keyring_token(secret)
     if parsed is None:
         return "credential ใน keyring อ่านไม่ได้ (รูปแบบไม่ตรงที่คาด)"

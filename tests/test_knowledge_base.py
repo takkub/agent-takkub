@@ -161,7 +161,6 @@ class TestOrchestratorWiring:
     ) -> None:
         monkeypatch.delenv("TAKKUB_KNOWLEDGE_BASE", raising=False)
         monkeypatch.setattr("agent_takkub.orchestrator.RUNTIME_DIR", tmp_path / "runtime")
-        monkeypatch.setattr("agent_takkub.orchestrator._resolve_vault_dir", lambda: None)
         _DEDUP_HASHES.clear()
 
         Orchestrator._save_decision_note(
@@ -180,7 +179,6 @@ class TestOrchestratorWiring:
     ) -> None:
         monkeypatch.delenv("TAKKUB_KNOWLEDGE_BASE", raising=False)
         monkeypatch.setattr("agent_takkub.orchestrator.RUNTIME_DIR", tmp_path / "runtime")
-        monkeypatch.setattr("agent_takkub.orchestrator._resolve_vault_dir", lambda: None)
         _DEDUP_HASHES.clear()
 
         Orchestrator._save_decision_note(
@@ -200,7 +198,6 @@ class TestOrchestratorWiring:
         write must never break the `done()` report path it rides alongside."""
         monkeypatch.delenv("TAKKUB_KNOWLEDGE_BASE", raising=False)
         monkeypatch.setattr("agent_takkub.orchestrator.RUNTIME_DIR", tmp_path / "runtime")
-        monkeypatch.setattr("agent_takkub.orchestrator._resolve_vault_dir", lambda: None)
         monkeypatch.setattr(
             "agent_takkub.orchestrator.distill_to_knowledge_base",
             MagicMock(side_effect=RuntimeError("boom")),

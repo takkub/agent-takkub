@@ -123,33 +123,6 @@ def test_role_file_base_ignores_stale_runtime_cache(monkeypatch, tmp_path):
     assert again.est_tokens == fresh.est_tokens
 
 
-def test_graft_caveats_never_enters_repo_controlled_ceiling(monkeypatch, tmp_path):
-    """#516 follow-up: whether a role gets `graft_caveats` is decided by
-    `shared_dev_tools.role_mcp_allowlist`, which merges the built-in policy
-    with a per-machine `SETTINGS_HOME/pane-tools.json` operator override —
-    real mutable machine config, not repo content (same class as
-    `learned_notes`). A `doctor --boot-context` run on a machine with a
-    graft override and `test_boot_context_ceiling.py` (which always runs
-    under conftest's isolated, override-free `SETTINGS_HOME`) must never
-    disagree on `repo_controlled_est_tokens` because of it."""
-    from agent_takkub import pane_tools_policy
-
-    without_override = boot_context.build_report("frontend", "agent-takkub")
-
-    policy_file = pane_tools_policy.path()
-    policy_file.parent.mkdir(parents=True, exist_ok=True)
-    policy_file.write_text(
-        '{"version": 2, "roles": {"frontend": {"mcps": ["graft"], "plugins": []}}}',
-        encoding="utf-8",
-    )
-
-    with_override = boot_context.build_report("frontend", "agent-takkub")
-
-    graft_cats = [c for c in with_override.categories if c.category == "graft_caveats"]
-    assert graft_cats, "override should have actually granted graft for this to be a real check"
-    assert with_override.repo_controlled_est_tokens == without_override.repo_controlled_est_tokens
-
-
 def test_doctor_check_boot_context_not_in_run_all_checks_default_set():
     import inspect
 

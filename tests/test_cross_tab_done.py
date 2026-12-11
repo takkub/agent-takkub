@@ -85,7 +85,6 @@ def _register_pane(orch: Orchestrator, role: str, project: str, session=None) ->
 def _mock_done(orch: Orchestrator) -> None:
     """Patch heavy side-effects in done() that aren't under test."""
     orch._save_decision_note = MagicMock()  # type: ignore[assignment]
-    orch._write_hot_md = MagicMock()  # type: ignore[assignment]
 
 
 # ─────────────────────────────────────────────────────────────

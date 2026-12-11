@@ -427,12 +427,14 @@ def _build_bar_row(
     return row
 
 
-def _add_body(lay: QVBoxLayout, u: ProviderUsage, now: datetime, parent: QWidget) -> None:
-    """Render `_provider_body_entries` compactly: a bar and the text line that
-    restates it (``"หลัก: 79% · reset ใน 3ชม."``) collapse into one bar row
-    with the % on the right, plus a faint line for the reset/hint tail only —
-    the old card printed every window's label and % twice."""
+def body_rows(u: ProviderUsage, now: datetime) -> list[tuple]:
+    """`_provider_body_entries` with each bar and the text line that restates it
+    (``"หลัก: 79% · reset ใน 3ชม."``) collapsed into one row — the old card
+    printed every window's label and % twice. Rows are
+    ``("bar", label, pct_used, color, stale, pct_text, tail)`` or
+    ``("text", text, color)``; shared by the Qt popup and the web chrome."""
     entries = _provider_body_entries(u, now)
+    rows: list[tuple] = []
     i = 0
     while i < len(entries):
         entry = entries[i]
@@ -442,30 +444,65 @@ def _add_body(lay: QVBoxLayout, u: ProviderUsage, now: datetime, parent: QWidget
             prefix = f"{bar_label}: "
             if bar_label and nxt is not None and nxt[0] == "text" and nxt[1].startswith(prefix):
                 pct_text, _, tail = nxt[1][len(prefix) :].partition(" · ")
-                lay.addWidget(_build_bar_row(bar_label, pct_used, color, stale, parent, pct_text))
-                if tail:
-                    sub = QLabel(tail, parent)
-                    sub.setWordWrap(True)
-                    # Under the bar's start: past the label column, or flush
-                    # left when a long label sits on its own line.
-                    indent = (
-                        0
-                        if len(bar_label) > _LONG_LABEL_CHARS
-                        else max(_BAR_LABEL_WIDTH, _WINDOW_LABEL_WIDTH) + 8
-                    )
-                    sub.setContentsMargins(indent, 0, 0, 2)
-                    sub.setStyleSheet(f"color:{cockpit_theme.TEXT_FAINT}; font-size:10px;")
-                    lay.addWidget(sub)
+                rows.append(("bar", bar_label, pct_used, color, stale, pct_text, tail))
                 i += 2
                 continue
-            lay.addWidget(_build_bar_row(bar_label, pct_used, color, stale, parent))
+            rows.append(("bar", bar_label, pct_used, color, stale, "", ""))
         else:
-            _, text, color = entry
+            rows.append(entry)
+        i += 1
+    return rows
+
+
+def _add_body(lay: QVBoxLayout, u: ProviderUsage, now: datetime, parent: QWidget) -> None:
+    """Render `body_rows` compactly: bar row with the % on the right, plus a
+    faint line for the reset/hint tail only."""
+    for row in body_rows(u, now):
+        if row[0] != "bar":
+            _, text, color = row
             line = QLabel(text, parent)
             line.setWordWrap(True)
             line.setStyleSheet(f"color:{color}; font-size:11px;")
             lay.addWidget(line)
-        i += 1
+            continue
+        _, bar_label, pct_used, color, stale, pct_text, tail = row
+        lay.addWidget(_build_bar_row(bar_label, pct_used, color, stale, parent, pct_text))
+        if tail:
+            sub = QLabel(tail, parent)
+            sub.setWordWrap(True)
+            # Under the bar's start: past the label column, or flush
+            # left when a long label sits on its own line.
+            indent = (
+                0
+                if len(bar_label) > _LONG_LABEL_CHARS
+                else max(_BAR_LABEL_WIDTH, _WINDOW_LABEL_WIDTH) + 8
+            )
+            sub.setContentsMargins(indent, 0, 0, 2)
+            sub.setStyleSheet(f"color:{cockpit_theme.TEXT_FAINT}; font-size:10px;")
+            lay.addWidget(sub)
+
+
+def popup_model(usages: list[ProviderUsage], now: datetime) -> dict:
+    """Everything the detail popup shows, as plain data (web chrome)."""
+    zones = []
+    for provider, rows in _group_by_provider(usages):
+        single = len(rows) == 1 and not rows[0].account
+        if single:
+            side = rows[0].plan or ""
+        else:
+            side = f"{len(rows)} บัญชี" if len(rows) > 1 else ""
+        accounts = [
+            {
+                "who": "" if single else " · ".join(b for b in (u.account, u.plan) if b),
+                "rows": body_rows(u, now),
+            }
+            for u in rows
+        ]
+        zones.append(
+            {"title": PROVIDER_LABELS.get(provider, provider), "side": side, "accounts": accounts}
+        )
+    enabled = usage_shared.auto_fetch_enabled()
+    return {"zones": zones, "auto": enabled, "status": autofetch_status_line(usages, now, enabled)}
 
 
 def _group_by_provider(usages: list[ProviderUsage]) -> list[tuple[str, list[ProviderUsage]]]:
@@ -612,6 +649,10 @@ class UsageMeter(QWidget):
         lay.addWidget(self._spark)
         lay.addWidget(self._label)
         self._usages: list[ProviderUsage] = []
+        self.chip: tuple[str, str] = ("—", cockpit_theme.TEXT_MUTED)
+
+    def usages(self) -> list[ProviderUsage]:
+        return list(self._usages)
 
     def set_usages(
         self, usages: list[ProviderUsage], *, primary_provider: str | None = None
@@ -698,6 +739,7 @@ class UsageMeter(QWidget):
             else:
                 text, color = "usage —", cockpit_theme.TEXT_FAINT
 
+        self.chip = (text, color)
         self._spark.set_color(color)
         self._label.setText(text)
         self._label.setStyleSheet(f"QLabel {{ color:{color}; font-size:11px; }}")
@@ -748,6 +790,7 @@ class UsageMeter(QWidget):
     def set_offline(self) -> None:
         """Dim state when usage is unavailable (offline / not logged in)."""
         self._usages = []
+        self.chip = ("—", cockpit_theme.TEXT_FAINT)
         self._spark.set_color(cockpit_theme.TEXT_FAINT)
         self._label.setText("—")
         self._label.setStyleSheet(f"QLabel {{ color:{cockpit_theme.TEXT_FAINT}; font-size:11px; }}")

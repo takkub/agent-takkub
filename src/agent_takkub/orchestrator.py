@@ -84,7 +84,6 @@ from .orchestrator_text import (  # re-exported for test/app/main_window imports
     _DEFAULT_TEAMMATE_TIER,
     _EVENTS_LOG_MAX_BYTES,
     _HARVEST_EXCLUDE_DIRS,
-    _HOT_MD_INTERVAL_MS,
     _PASTE_END,
     _PASTE_ENTER_DELAY_MS,
     _PASTE_MAX_ENTER_DELAY_MS,
@@ -115,7 +114,6 @@ from .orchestrator_text import (  # re-exported for test/app/main_window imports
     _project_root_dir,
     _read_tail_bytes,
     _render_daily_digest,
-    _render_hot_md,
     _render_pty_tail,
     _resolve_pane_pretrust_root,
     _resolve_project_memory,
@@ -129,11 +127,14 @@ from .orchestrator_text import (  # re-exported for test/app/main_window imports
     content_liveness_text,
     cwd_validation_error,
     is_delivery_pointer_failure,
+    note_status_is_pass,
     prune_old_transcripts,
     recovery_snapshot,
+    restore_task_provenance,
     scan_artifacts,
     screenshot_paths_in_note,
     strip_new_task_header,
+    task_provenance,
     ui_evidence_gate,
 )
 from .orchestrator_text import boot_phase as _boot_phase  # #640
@@ -159,7 +160,11 @@ from .pipeline_executor import (  # re-exported for test imports; mixin provides
     ShardGroup,
     _split_shard,
 )
-from .pty_session import PtySession, WritePriority  # re-exported for test imports
+from .pty_session import (  # re-exported for test imports
+    PtySession,
+    WritePriority,
+    run_teardown,
+)
 from .resource_governor import (
     GovernorLimits,
     ResourceClass,
@@ -186,21 +191,15 @@ from .spawn_engine import (  # re-exported for backward compat; mixin provides m
 )
 from .task_delivery import DeliveryState, NoticeDeduper, make_notice_id
 from .vault_mirror import (  # re-exported for test + script imports
-    _DEFAULT_VAULT,
     _JUNK_NOTE_EXACT,
     _JUNK_NOTE_MIN_LEN,
     _JUNK_PROJECT_PREFIXES,
-    _VAULT_ENV,
     _is_dedup_note,
     _is_junk_note,
     _is_junk_project,
     _note_section_text,
     _render_decision_note,
-    _resolve_vault_dir,
-    distill_session_facts,
     distill_to_knowledge_base,
-    prune_vault_logs,
-    write_obsidian_graph_filter,
 )
 
 # #105 Phase B: the pane registry accepts either a real (display-backed)
@@ -244,11 +243,6 @@ _SHELL_DIALOG_SCAN_INTERVAL_S = 30.0
 # Also doubles as a #194 win: an actively-working pane skips the scan (and
 # its file open) entirely instead of merely being throttled.
 _SHELL_DIALOG_IDLE_GATE_S = 20.0
-
-# Issue #194: minimum spacing between two `write_resume_briefs()` chatlog
-# scans — guards against the restart-then-closeEvent double-call (see the
-# method's docstring) redoing the same expensive scan twice in one shutdown.
-_RESUME_BRIEF_MIN_INTERVAL_S = 10.0
 
 # Harvest hint: inject a '[cockpit] <role> ไม่ active >Nm' message into Lead
 # when a teammate pane has been idle this long. 0 = disabled.
@@ -478,14 +472,12 @@ __all__ = [  # backwards-compat re-exports
     "LEAD_NOTIFY_BUSY_CAP",
     "_DEFAULT_MCP_STARTUP_TIMEOUT_MS",
     "_DEFAULT_MCP_TOOL_TIMEOUT_MS",
-    "_DEFAULT_VAULT",
     "_HARVEST_EXCLUDE_DIRS",
     "_JUNK_NOTE_EXACT",
     "_JUNK_NOTE_MIN_LEN",
     "_JUNK_PROJECT_PREFIXES",
     "_LEAD_ENV_EXTRA_ALLOWLIST",
     "_PANE_ENV_ALLOWLIST",
-    "_VAULT_ENV",
     "PaneRegistry",
     "_allowed_project_roots",
     "_apply_color_term",
@@ -501,13 +493,10 @@ __all__ = [  # backwards-compat re-exports
     "_recent_session_brief",
     "_render_decision_note",
     "_render_lead_context",
-    "_resolve_vault_dir",
     "inject_curated_claude_config_dir",
     "inject_user_profile_env",
     "prune_old_transcripts",
-    "prune_vault_logs",
     "scan_artifacts",
-    "write_obsidian_graph_filter",
 ]
 
 
@@ -1865,17 +1854,6 @@ class Orchestrator(
             )
         except Exception as e:
             _log_event("agent_browser_init_error", error=repr(e))
-        # graft (code-intelligence MCP) follows Lead into every project the
-        # same way the browser MCPs do — separate ensure/warm calls so a
-        # failure here can never affect browser MCP init above or below.
-        try:
-            from .shared_dev_tools import ensure_graft_mcp, warm_graft_mcp
-
-            ok, msg = ensure_graft_mcp()
-            _log_event("graft_mcp_init", ok=ok, msg=msg)
-            warm_graft_mcp()
-        except Exception as e:
-            _log_event("graft_mcp_init_error", error=repr(e))
         # #732: `codex --version` + `codex mcp list` run synchronously inside
         # every codex spawn on the Qt main thread (1-6s stalls) — fill their
         # caches in the background now so the first codex spawn is a hit.
@@ -1885,18 +1863,6 @@ class Orchestrator(
             prewarm_codex_mcp_resolution_for_boot()
         except Exception as e:
             _log_event("codex_mcp_prewarm_error", error=repr(e))
-        # Auto-run `graft build` for every project so the MCP above actually
-        # has a graph to answer from instead of returning graceful-but-empty
-        # results until the user finds out they need to run the CLI by hand.
-        # Background threads, capped concurrency, per-dir single-flight — see
-        # graft_autobuild.py. Non-fatal: a build failure here never blocks
-        # cockpit startup.
-        try:
-            from .graft_autobuild import build_all_projects_async
-
-            build_all_projects_async()
-        except Exception as e:
-            _log_event("graft_autobuild_boot_error", error=repr(e))
         # Merge user's ~/.claude.json mcpServers (obsidian-vault, etc.)
         # into shared-mcp.json so every pane inherits them automatically.
         # Browser MCP entries win on name collision. Non-fatal: failure logs
@@ -2252,10 +2218,7 @@ class Orchestrator(
         self.quotaReprobed.connect(self._on_quota_reprobed)
         self.skillLearningReport.connect(self._on_skill_learning_report)
 
-        # Periodic snapshot of cockpit state to `<vault>/hot.md`. Skipped
-        # silently when no vault is configured (see `_resolve_vault_dir`).
-        # In-process list of the last few `takkub done` events drives the
-        # "Recent" section without hitting disk on every tick.
+        # In-process list of the last few `takkub done` events.
         self._recent_done: list[tuple[str, str, str]] = []
         # #241: fingerprints of notice bodies Lead has already pulled via
         # `takkub inbox`/`takkub wait` (see `_notice_fingerprint`). A later
@@ -2292,10 +2255,6 @@ class Orchestrator(
         # accepted, synchronously, so `begin_wait`'s auto-detect can bridge
         # the gap until the pane actually registers. See `LeadWaitMixin`.
         self._recent_assign_queue: dict[tuple[str, str], float] = {}
-        self._hot_md_timer = QTimer(self)
-        self._hot_md_timer.setInterval(_HOT_MD_INTERVAL_MS)
-        self._hot_md_timer.timeout.connect(self._write_hot_md)
-        self._hot_md_timer.start()
 
         # ── Spawn arbiter (3-layer gate + FIFO serialiser) ──────────
         # Predicate injected by main_window; returns True when Qt has a modal
@@ -2309,7 +2268,7 @@ class Orchestrator(
         """Stop Chrome only when this cockpit launched it (idempotent)."""
         manager = getattr(self, "_native_chrome", None)
         if manager is not None:
-            manager.close()
+            run_teardown(manager.close, "native-chrome-close")
 
     def _planted_context_cwd_in_use(self, cwd: str | None, exclude: tuple[str, str] | None) -> bool:
         """True while some OTHER live pane (session attached, not exited) runs
@@ -2512,7 +2471,7 @@ class Orchestrator(
     def shutdown_timers(self) -> None:
         """Stop every QTimer this Orchestrator (recursively) owns (#344).
 
-        __init__ arms _resource_timer / _idle_watchdog / _hot_md_timer
+        __init__ arms _resource_timer / _idle_watchdog
         unconditionally, so any Orchestrator() left reachable past its
         owner's lifetime keeps ticking under the process-wide QApplication —
         a leaked timer can fire against long-torn-down state and abort the
@@ -3125,7 +3084,6 @@ class Orchestrator(
             "failed": bool(failed),
             "cancelled": bool(cancelled),
         }
-        self._write_hot_md()
         self.agentDone.emit(project_ns, role_name, note)
         _log_event("done_subagent", role=role_name, project=project_ns, note=note[:200])
         return True, f"{role_name} subagent reported done"
@@ -4624,7 +4582,11 @@ class Orchestrator(
                 else None
             )
         )
-        if not isinstance(prev_task_id, str) or prev_task_id.startswith("pane-"):
+        if (
+            not isinstance(prev_task_id, str)
+            or prev_task_id.startswith("pane-")
+            or prev_task_id == _queued_task_id  # a re-dispatch of this same task
+        ):
             prev_task_id = None
         ps_assign.task_id = _queued_task_id or _uuid.uuid4().hex
         ps_assign.unmatched_done_ts = None
@@ -4812,6 +4774,8 @@ class Orchestrator(
                     effort=effort,
                     distinct_from=distinct_from,
                     scope=scope,
+                    _queued_task_id=_queued_task_id,
+                    _queued_backlog_id=_queued_backlog_id,
                 ),
             )
             return True, (
@@ -4921,6 +4885,9 @@ class Orchestrator(
                         effort=effort,
                         distinct_from=distinct_from,
                         scope=scope,
+                        # #1083: a queued task keeps its task id and backlog card.
+                        _queued_task_id=_queued_task_id,
+                        _queued_backlog_id=_queued_backlog_id,
                     ),
                 )
                 return (
@@ -5189,7 +5156,7 @@ class Orchestrator(
                     _sub_seen.add(_sub_key)
                     self._notify_lead(
                         project_ns,
-                        f"⚠️ [{role_name}] {sub_from} ใช้ไม่ได้ (ปิดใน Settings หรือไม่ได้ติดตั้ง) "
+                        f"⚠️ [{role_name}] {sub_from} ใช้ไม่ได้ (ปิดใน Settings, ไม่ได้ติดตั้ง หรือยังไม่ได้ login)"
                         f"→ ใช้ {sub_to} แทน (แจ้งครั้งเดียวต่อ session) · slot นี้ไม่ใช่มือเพิ่มของ "
                         f"role ที่ไม่ว่าง: งานของ role อื่นให้เข้าคิว role นั้น หรือเปิดตัวที่สองด้วย "
                         f"--isolation worktree · ถ้าไม่ต้องการให้สลับ ให้ปิด {sub_to} ใน Settings "
@@ -10062,6 +10029,12 @@ class Orchestrator(
             cancelled_by = "lead" if cancelled_by == "lead" else "pane"
         else:
             cancelled_by = ""
+        if failed and not blocked and note_status_is_pass(note):
+            # #1080: a checker wrote "STATUS: PASS พร้อมข้อสังเกต" and still sent
+            # `--fail` because it had findings. The verdict it wrote is PASS:
+            # the findings ride in the note, no FAILED notice, no fix-loop round.
+            failed = False
+            _log_event("done_fail_flag_ignored_status_pass", role=from_role, note=note[:200])
         if from_role == LEAD.name:
             return False, "lead cannot call done on itself"
         project_ns = self._resolve_project(project)
@@ -10302,6 +10275,7 @@ class Orchestrator(
             self._last_done_task_ids = {}
         had_task_id = _ps_done.task_id or self._last_done_task_ids.get(key) or f"pane-{id(pane)}"
         self._last_done_task_ids[key] = had_task_id
+        self.__dict__.setdefault("_last_done_ts", {})[key] = time.time()
         from .orchestrator_text import extract_cited_task_ids
 
         cited_ids = extract_cited_task_ids(note)
@@ -10783,9 +10757,6 @@ class Orchestrator(
             "failed": bool(failed),
             "cancelled": bool(cancelled),
         }
-        # Refresh hot.md immediately so Obsidian shows the done event
-        # without waiting up to a minute for the periodic tick.
-        self._write_hot_md()
         self._maybe_auto_down_after_prod_deploy(
             project_ns, from_role, note, failed or cancelled, task_started_at=had_assign_ts
         )
@@ -10965,16 +10936,28 @@ class Orchestrator(
             _diff_base = had_assign_base_sha or (
                 had_worktree.get("base_sha") if had_worktree else None
             )
-            _written_tests = count_test_files_in_diff(_diff_cwd, _diff_base)
-            _log_event(
-                "test_files_written",
-                role=from_role,
-                project=project_ns,
-                count=len(_written_tests),
-                files=_written_tests,
-                scope=_assigned_scope or "normal",
-                task_id=had_task_id,
-            )
+            _metric_scope = _assigned_scope or "normal"
+
+            # #1084: two `git` calls on a big tree took 12 s here on the Qt
+            # thread. Nothing in `done` reads the result — log it off-thread.
+            def _log_written_tests() -> None:
+                try:
+                    _written_tests = count_test_files_in_diff(_diff_cwd, _diff_base)
+                    _log_event(
+                        "test_files_written",
+                        role=from_role,
+                        project=project_ns,
+                        count=len(_written_tests),
+                        files=_written_tests,
+                        scope=_metric_scope,
+                        task_id=had_task_id,
+                    )
+                except Exception:
+                    pass
+
+            threading.Thread(
+                target=_log_written_tests, name="done-test-files-metric", daemon=True
+            ).start()
         except Exception:
             pass
         transcript_path = getattr(pane, "_transcript_path", None)
@@ -11760,18 +11743,6 @@ class Orchestrator(
                     and (digest_facts.ops_task or digest_facts.investigate_task)
                 ),
             )
-        else:
-            # graft code-graph refresh (debounced): the pane wrote directly
-            # into the project's tracked cwd (not a worktree — those are a
-            # throwaway checkout under DATA_HOME/worktrees/ that this must
-            # never touch), so the graph there just went stale. Best-effort,
-            # never blocks the done() report.
-            try:
-                from .graft_autobuild import schedule_rebuild_after_done
-
-                schedule_rebuild_after_done(getattr(pane, "_session_cwd", None))
-            except Exception:
-                pass
 
         # #1011: the task is reported (done or FAILED) — close the browsers
         # this pane's process tree left open, and let the shared mb Chrome go
@@ -12240,12 +12211,7 @@ class Orchestrator(
         cancelled: bool = False,
     ) -> str | None:
         """Persist a teammate's `takkub done` note as a small markdown
-        file under `runtime/sessions/<YYYY-MM-DD>/<project>/<role>-<HHMMSS>.md`,
-        then mirror the same file into the Obsidian vault (if one is
-        configured) at
-        `<vault>/01-Projects/<project>/sessions/<YYYY-MM-DD>T<HHMMSS>-<role>.md`
-        so the user can browse the decision trail from Obsidian's
-        Dataview / graph view alongside the project's wiki page.
+        file under `runtime/sessions/<YYYY-MM-DD>/<project>/<role>-<HHMMSS>.md`.
 
         events.log already captures the same data but is one long
         machine-readable stream. The per-role markdown gives the user a
@@ -12267,7 +12233,7 @@ class Orchestrator(
         if not (note or "").strip():
             return None
         # Junk filter: skip 1-word "ok" / "wip" / "done" stubs and
-        # scratch/test workspaces. Keeps the Obsidian vault from
+        # scratch/test workspaces. Keeps the session folder from
         # filling up with content-less session files that don't
         # connect to anything (no useful note body to backlink from).
         if _is_junk_note(note):
@@ -12306,33 +12272,18 @@ class Orchestrator(
         except OSError:
             pass
 
-        # Local knowledge-base distillation (#168): unlike the vault mirror
-        # below, this always runs — no Obsidian vault required — so every
-        # cockpit install gets cross-session knowledge capture regardless of
-        # provider or whether a vault is configured. Best-effort, never
+        # Local knowledge-base distillation (#168): every cockpit install gets
+        # cross-session knowledge capture regardless of provider. Best-effort, never
         # blocks the done() report it's called alongside.
         try:
             distill_to_knowledge_base(safe_project, role, note, RUNTIME_DIR, now=now)
         except Exception:
             pass
 
-        vault = _resolve_vault_dir()
-        if vault is not None:
-            try:
-                sessions = vault / "99-Logs" / "sessions" / safe_project
-                sessions.mkdir(parents=True, exist_ok=True)
-                stamp = now.strftime("%Y-%m-%dT%H%M%S")
-                (sessions / f"{stamp}-{role}.md").write_text(body, encoding="utf-8")
-            except OSError:
-                pass
-
-            # Phase B: distill durable facts into 01-Projects/<project>.md (best-effort)
-            distill_session_facts(project, role, note, vault, now=now)
-
         return session_md_path
 
     def end_session(self, project: str | None = None, note: str = "") -> tuple[bool, str]:
-        """Write a Lead session summary to runtime/sessions and the vault mirror.
+        """Write a Lead session summary to runtime/sessions.
 
         Called via `takkub end-session [--note '...']` from the Lead pane.
         Never closes any pane — Lead stays open, teammates continue as-is.
@@ -12403,36 +12354,6 @@ class Orchestrator(
             local_path.write_text(body, encoding="utf-8")
         except OSError as exc:
             return False, f"failed to write session file: {exc}"
-
-        # Mirror to vault (best-effort, never fails the call).
-        # project_ns is already validated above so safe to use directly.
-        vault = _resolve_vault_dir()
-        if vault is not None:
-            try:
-                vault_sessions = vault / "99-Logs" / "sessions" / project_ns
-                vault_sessions.mkdir(parents=True, exist_ok=True)
-                stamp = now.strftime("%Y-%m-%dT%H%M%S")
-                (vault_sessions / f"{stamp}-lead.md").write_text(body, encoding="utf-8")
-            except OSError:
-                pass
-
-            # Phase B: distill durable facts from the session note (best-effort)
-            distill_session_facts(project_ns, "lead", note, vault, now=now)
-
-        # Append today's Finish-Job digest to the vault's 05-Daily note.
-        # Best-effort: the local session summary above is the contract, so a
-        # digest failure (vault glitch, chatlog scan error) must never fail
-        # end_session. write_daily_digest already no-ops when no vault is
-        # configured and swallows its own IO errors; the try/except here is a
-        # belt-and-braces guard against any unexpected raise.
-        try:
-            self.write_daily_digest(project_ns)
-        except Exception:
-            import logging
-
-            logging.getLogger(__name__).debug(
-                "end_session: write_daily_digest failed (non-fatal)", exc_info=True
-            )
 
         _log_event("end_session", project=project_ns, note=note[:200])
         tail = ""
@@ -13571,7 +13492,9 @@ class Orchestrator(
 
         return base_state
 
-    def list_status_detailed(self, project: str | None = None) -> dict[str, dict]:
+    def list_status_detailed(
+        self, project: str | None = None, *, progress: bool = True
+    ) -> dict[str, dict]:
         """Extended status snapshot with stall detection.
 
         Returns `{role: {"state": str, "stall_minutes": int|None,
@@ -13613,6 +13536,9 @@ class Orchestrator(
         calibrated provider (currently gemini) that is actually showing a
         model label on screen; surfaces a silent quota-downgrade (Pro→Flash)
         Lead would otherwise never see.
+
+        ``progress=False`` skips last-progress/stall (it stats files per pane),
+        for the GUI poll that only reads the verdict fields.
         """
         now = time.time()
         project_ns = self._resolve_project(project)
@@ -13641,10 +13567,11 @@ class Orchestrator(
             # status` printed "last progress: unknown (unknown)" for every
             # pane, every call, all day. Stall detection below stays scoped
             # to working panes exactly as before.
-            try:
-                last_progress_ts = self._compute_last_progress_ts(role, project_ns, pane)
-            except Exception:
-                last_progress_ts = 0.0
+            if progress:
+                try:
+                    last_progress_ts = self._compute_last_progress_ts(role, project_ns, pane)
+                except Exception:
+                    last_progress_ts = 0.0
             if state == "working" and pane.session is not None and pane.session.is_alive:
                 if last_progress_ts > 0:
                     silent_for = now - last_progress_ts
@@ -15253,9 +15180,6 @@ class Orchestrator(
         return brief
 
     # ──────────────────────────────────────────────────────────────
-    # `<vault>/hot.md` — periodic snapshot of cockpit live state
-    # ──────────────────────────────────────────────────────────────
-    # ──────────────────────────────────────────────────────────────
     # session snapshot — restore teammate panes across cockpit restarts
     # ──────────────────────────────────────────────────────────────
     def _collect_pane_snapshot_data(self) -> dict:
@@ -15680,217 +15604,6 @@ class Orchestrator(
                     )
         return scheduled
 
-    def write_resume_briefs(self) -> int:
-        """For every project currently open in cockpit, write a
-        Markdown "resume brief" capturing the last ~20 conversation
-        exchanges to `<vault>/07-AI-Command-Center/briefs/<project>-
-        <YYYY-MM-DD>T<HHMMSS>.md`. Called from MainWindow.closeEvent
-        so the next launch's Lead can read the brief and recover
-        context without scrolling the pane history.
-
-        Returns the number of briefs written. 0 when no vault is
-        configured or no open project had conversation records to
-        summarise.
-
-        Issue #194: `_restart_cockpit()` calls this explicitly right before
-        `QCoreApplication.quit()`, and that same quit() triggers
-        `MainWindow.closeEvent`, which calls it AGAIN moments later — two
-        full chatlog-scan passes back to back on the Qt main thread for
-        data the first call just wrote. Throttled so the second call is a
-        no-op instead of a second multi-second stall during shutdown.
-        """
-        now = time.time()
-        if now - getattr(self, "_last_resume_brief_ts", 0.0) < _RESUME_BRIEF_MIN_INTERVAL_S:
-            return 0
-        self._last_resume_brief_ts = now
-        vault = _resolve_vault_dir()
-        if vault is None:
-            return 0
-        try:
-            from .chatlog_scanner import build_resume_brief
-        except Exception:
-            return 0
-        now = datetime.now()
-        stamp = now.strftime("%Y-%m-%dT%H%M%S")
-        briefs_dir = vault / "99-Logs" / "briefs"
-        # Cap the scan window so a long-dormant project doesn't drag
-        # months of jsonls into the brief — last 24 h is plenty for
-        # "where did we leave off."
-        from datetime import timedelta
-
-        since = now - timedelta(hours=24)
-        written = 0
-        for project in self._panes_by_project.keys():
-            try:
-                safe_project = validate_name(project, "project")
-            except ValueError:
-                import logging
-
-                logging.getLogger(__name__).warning(
-                    "write_resume_briefs: rejected unsafe project name %r", project
-                )
-                continue
-            body = build_resume_brief(project_filter=safe_project, since=since)
-            if not body:
-                continue
-            try:
-                briefs_dir.mkdir(parents=True, exist_ok=True)
-                (briefs_dir / f"{safe_project}-{stamp}.md").write_text(body, encoding="utf-8")
-                written += 1
-            except OSError:
-                continue
-        # Prune stale log files and ensure graph filter is set — best-effort.
-        try:
-            prune_vault_logs(vault)
-        except Exception:
-            pass
-        try:
-            write_obsidian_graph_filter(vault)
-        except Exception:
-            pass
-        return written
-
-    def write_daily_digest(self, project: str) -> bool:
-        """Append a Finish-Job digest for `project` to today's daily
-        note in the configured Obsidian vault.
-
-        Daily note path is `<vault>/05-Daily/<YYYY-MM-DD>.md`. If the
-        file already exists (another project's Finish Job earlier the
-        same day, or hand-written entries), the digest is appended at
-        the end. Otherwise a fresh file is created with a top-level
-        title.
-
-        Returns True on success, False when no vault is configured or
-        an IO error swallows the write. Caller can surface a status
-        bar message based on the return value.
-        """
-        vault = _resolve_vault_dir()
-        if vault is None:
-            return False
-        now = datetime.now()
-        today = now.strftime("%Y-%m-%d")
-
-        sessions_dir = RUNTIME_DIR / "sessions" / today / project
-        sessions: list[tuple[str, str, str]] = []
-        if sessions_dir.is_dir():
-            for path in sorted(sessions_dir.glob("*.md"), reverse=True):
-                stem = path.stem  # "<role>-<HHMMSS>"
-                if "-" not in stem:
-                    continue
-                role, stamp = stem.rsplit("-", 1)
-                try:
-                    body = path.read_text(encoding="utf-8")
-                except OSError:
-                    continue
-                # `_render_decision_note` writes "## Note\n\n<text>" — pull
-                # the first non-empty line after the header.
-                note = ""
-                marker = "## Note"
-                idx = body.find(marker)
-                if idx >= 0:
-                    tail = body[idx + len(marker) :].strip()
-                    note = tail.splitlines()[0] if tail else ""
-                sessions.append((stamp, role, note))
-        # Decisions today — assistant H2-headed messages from this
-        # project's claude session jsonls. Best-effort: any scan
-        # error degrades to no decisions section.
-        try:
-            from .chatlog_scanner import extract_decisions
-
-            start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            decisions = extract_decisions(project_filter=project, since=start_of_today, limit=10)
-        except Exception:
-            decisions = []
-        try:
-            from . import backlog
-
-            overdue_reviews = backlog.review_items(project, min_age_s=24 * 60 * 60)
-        except Exception:
-            overdue_reviews = []
-        section = _render_daily_digest(
-            project, now, sessions, decisions=decisions, overdue_reviews=overdue_reviews
-        )
-
-        daily_dir = vault / "05-Daily"
-        try:
-            daily_dir.mkdir(parents=True, exist_ok=True)
-            daily_path = daily_dir / f"{today}.md"
-            if daily_path.is_file():
-                existing = daily_path.read_text(encoding="utf-8")
-                if not existing.endswith("\n"):
-                    existing += "\n"
-                daily_path.write_text(existing + "\n" + section, encoding="utf-8")
-            else:
-                header = f"# Daily — {today}\n\n"
-                daily_path.write_text(header + section, encoding="utf-8")
-        except OSError:
-            return False
-        return True
-
-    def _write_hot_md(self) -> None:
-        """Rewrite `<vault>/hot.md` from the current pane registry plus
-        the in-memory ring of recent `takkub done` events. Skipped
-        silently when no vault is configured. Best-effort: swallow
-        OSError so a vault permission glitch never bubbles out of a
-        QTimer tick and kills the orchestrator."""
-        vault = _resolve_vault_dir()
-        if vault is None:
-            return
-        # Snapshot live state on the main thread (cheap) — the heavy session-file
-        # scan + render + write run off-thread so a large chatlog or slow vault
-        # never blocks the Qt event loop (was a proven main_thread_stall source:
-        # _write_hot_md → scan_hot_md_metrics → stat over every session file,
-        # fired on EVERY `done` event + the 60 s timer).
-        snapshot = {
-            project: {role: pane.state for role, pane in panes.items()}
-            for project, panes in self._panes_by_project.items()
-        }
-        try:
-            active_name, _ = active_project()
-        except Exception:
-            active_name = None
-        recent = list(self._recent_done)
-        now = datetime.now()
-        # Coalesce bursts: if the previous off-thread write is still running,
-        # skip this tick — the next one picks up fresh state. Prevents a thread
-        # pile-up when `done` events arrive back-to-back.
-        if getattr(self, "_hot_md_writing", False):
-            return
-        self._hot_md_writing = True
-
-        def _hot_md_worker() -> None:
-            try:
-                # Hook noise meter + friction heatmap — single pass over today's
-                # Claude Code session jsonl files. Per-file (mtime, size) cache in
-                # scan_hot_md_metrics avoids re-parsing unchanged files.
-                try:
-                    from .chatlog_scanner import scan_hot_md_metrics
-
-                    start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-                    hook_counts, _corrections, _tool_retries = scan_hot_md_metrics(
-                        since=start_of_today
-                    )
-                    friction = {"corrections": _corrections, "tool_retries": _tool_retries}
-                except Exception:
-                    hook_counts = {}
-                    friction = {}
-                body = _render_hot_md(
-                    snapshot,
-                    active_name,
-                    recent,
-                    now,
-                    hook_counts=hook_counts,
-                    friction=friction,
-                )
-                try:
-                    (vault / "hot.md").write_text(body, encoding="utf-8")
-                except OSError:
-                    pass
-            finally:
-                self._hot_md_writing = False
-
-        threading.Thread(target=_hot_md_worker, daemon=True, name="hot-md-writer").start()
-
     def _maybe_write_periodic_snapshot(self, now: float) -> None:
         """#532: throttled periodic call so a long-`working` pane's
         `last_assigned_task` reaches disk well before any eventual close,
@@ -15903,7 +15616,7 @@ class Orchestrator(
         since touching `pane.session`/`pane.state` off it is unsafe — but
         runs the governor sample (psutil) and the atomic disk write on a
         background thread, the two pieces a proven `main_thread_stall`
-        traced to this call site. Coalesces like `_write_hot_md`'s worker: a
+        traced to this call site. Coalesces: a
         tick landing while the previous write is still in flight is a
         no-op, so a slow disk never piles up threads. Best-effort — the
         worker swallows its own errors (same contract `write_session_
@@ -16192,26 +15905,6 @@ class Orchestrator(
                     ):
                         self._idle_state.pop(key, None)
                         continue
-
-                    # Mid-task graft staleness gap: boot/tab-switch/done are the
-                    # only 3 triggers that ever touch a directory's staging
-                    # mirror or graph (graft_autobuild.py module docstring), so a
-                    # pane querying graft about a file it is CURRENTLY editing —
-                    # before its own `done()` — got an answer as of its last
-                    # done() (or nothing, on a pane's first task). Riding this
-                    # same 5s tick costs nothing new and resync_staging_only()
-                    # self-throttles per directory, so this is a cheap no-op most
-                    # ticks. Worktree-isolated panes are skipped: graft is never
-                    # granted there (M3, shared_dev_tools.py), so resyncing that
-                    # throwaway checkout's mirror would be pure waste.
-                    _ps_wt = getattr(self, "_pane_state", {}).get(key)
-                    if _ps_wt is None or not _ps_wt.worktree:
-                        try:
-                            from .graft_autobuild import resync_staging_only
-
-                            resync_staging_only(getattr(pane, "_session_cwd", None))
-                        except Exception:
-                            pass
 
                     # Stuck-paste reaper — MUST run before every suppression
                     # gate below (rate-limit, blocked-on-lead, tty-block). A
@@ -18882,6 +18575,8 @@ class Orchestrator(
         # the watchdog can enforce STUCK_RECOVER_MAX (close() pops the PaneState).
         snap_recover_attempts = _ps_snap.stuck_recover_attempts if _ps_snap is not None else 0
         snap_provider_override = _ps_snap.provider_override if _ps_snap is not None else None
+        # #1083: task id / backlog card / worktree stay with the assignment.
+        snap_provenance = task_provenance(_ps_snap)
         snap_model_override = _ps_snap.model_override if _ps_snap is not None else None
         snap_effort_override = _ps_snap.effort_override if _ps_snap is not None else None
         snap_provider = (
@@ -19010,6 +18705,7 @@ class Orchestrator(
             # wedged-but-alive pane never crashes, so auto_respawn_attempts —
             # which only counts crashes — never caps it).
             self._ps(key).stuck_recover_attempts = snap_recover_attempts + 1
+            restore_task_provenance(self._ps(key), snap_provenance)
             self._ps(key).last_stuck_tail = _tail  # #970
             # Automatic recovery continues the existing assignment, including
             # its explicit routing/model/reasoning choices.
@@ -20219,7 +19915,12 @@ class Orchestrator(
         box.setText("\n".join(lines))
         box.setStandardButtons(QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Ok)
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        return box.exec() == QMessageBox.StandardButton.Ok
+        box.button(QMessageBox.StandardButton.Ok).setText(
+            "เปลี่ยน Lead" if role_name == LEAD.name else "ปิด pane"
+        )
+        from . import dialog_web
+
+        return dialog_web.exec_box(box) == QMessageBox.StandardButton.Ok
 
     # (#357) A chunk that xterm.js's `onData` forwards can be a REAL keystroke
     # OR a terminal-generated auto-reply to an escape-sequence query the PTY's

@@ -322,14 +322,26 @@ def _settings_path() -> Path:
     return config.SETTINGS_HOME / _SETTINGS_FILE
 
 
+_AUTO_TTL_S = 5.0
+_auto_cache: tuple[Path, float, bool] | None = None  # (path, read at, value)
+
+
 def auto_fetch_enabled() -> bool:
     """Whether THIS instance may hit the network/subprocess for usage.
-    Default ON; read fresh each call so a toggle is live (file is tiny)."""
+    Default ON. Polled every GUI tick on the Qt thread, so the answer (missing
+    file included) is kept a few seconds; the setter drops it."""
+    global _auto_cache
+    path, now = _settings_path(), time.monotonic()
+    hit = _auto_cache
+    if hit is not None and hit[0] == path and now - hit[1] < _AUTO_TTL_S:
+        return hit[2]
     try:
-        raw = json.loads(_settings_path().read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return True
-    return not (isinstance(raw, dict) and raw.get("auto_fetch") is False)
+        raw = None
+    on = not (isinstance(raw, dict) and raw.get("auto_fetch") is False)
+    _auto_cache = (path, now, on)
+    return on
 
 
 def add_wake_hook(hook: Callable[[], None]) -> None:
@@ -348,6 +360,8 @@ def set_auto_fetch_enabled(enabled: bool) -> None:
     except OSError:
         _log.warning("could not persist usage auto-fetch switch", exc_info=True)
         return
+    global _auto_cache
+    _auto_cache = None
     if enabled:
         for hook in list(_wake_hooks):
             try:

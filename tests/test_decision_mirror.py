@@ -1,4 +1,4 @@
-"""Tests for the decision-note mirror — `_resolve_vault_dir` and
+"""Tests for the decision-note mirror —
 `_render_decision_note`, the two helpers behind orchestrator's
 mirror-to-Obsidian behaviour on `takkub done`.
 
@@ -13,87 +13,12 @@ configured, so the unit tests have to pin three things explicitly:
 from __future__ import annotations
 
 import datetime as dt
-import pathlib
-
-import pytest
 
 from agent_takkub.orchestrator import (
-    _DEFAULT_VAULT,
-    _VAULT_ENV,
     _is_junk_note,
     _is_junk_project,
     _render_decision_note,
-    _resolve_vault_dir,
 )
-
-
-class TestResolveVaultDir:
-    def test_returns_none_when_neither_path_has_projects_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-    ) -> None:
-        # No override, and the default vault path either doesn't exist
-        # or lacks the `01-Projects/` marker. Mirror must opt out
-        # silently.
-        monkeypatch.delenv(_VAULT_ENV, raising=False)
-        monkeypatch.setattr("agent_takkub.vault_mirror._DEFAULT_VAULT", tmp_path / "nope")
-        assert _resolve_vault_dir() is None
-
-    def test_default_vault_used_when_projects_dir_exists(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-    ) -> None:
-        # Author's default layout: `~/WebstormProjects/second-brain/01-Projects/`.
-        fake_vault = tmp_path / "vault"
-        (fake_vault / "01-Projects").mkdir(parents=True)
-        monkeypatch.delenv(_VAULT_ENV, raising=False)
-        monkeypatch.setattr("agent_takkub.vault_mirror._DEFAULT_VAULT", fake_vault)
-        assert _resolve_vault_dir() == fake_vault
-
-    def test_env_override_beats_default(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-    ) -> None:
-        # If $TAKKUB_VAULT_DIR is set and valid, it wins even when the
-        # default vault would also resolve. Otherwise migrating between
-        # vaults requires editing source code.
-        override = tmp_path / "override"
-        (override / "01-Projects").mkdir(parents=True)
-        decoy = tmp_path / "decoy"
-        (decoy / "01-Projects").mkdir(parents=True)
-        monkeypatch.setenv(_VAULT_ENV, str(override))
-        monkeypatch.setattr("agent_takkub.vault_mirror._DEFAULT_VAULT", decoy)
-        assert _resolve_vault_dir() == override
-
-    def test_env_override_falls_through_to_default_if_invalid(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-    ) -> None:
-        # An override pointing at a directory that exists but has no
-        # `01-Projects/` should fall back to the default vault rather
-        # than silently writing into the wrong place.
-        bad_override = tmp_path / "bad"
-        bad_override.mkdir()
-        good = tmp_path / "good"
-        (good / "01-Projects").mkdir(parents=True)
-        monkeypatch.setenv(_VAULT_ENV, str(bad_override))
-        monkeypatch.setattr("agent_takkub.vault_mirror._DEFAULT_VAULT", good)
-        assert _resolve_vault_dir() == good
-
-    def test_whitespace_only_override_is_ignored(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
-    ) -> None:
-        # `TAKKUB_VAULT_DIR=   ` is treated as "unset" — bash exports
-        # of empty values are common and shouldn't poison the probe.
-        good = tmp_path / "good"
-        (good / "01-Projects").mkdir(parents=True)
-        monkeypatch.setenv(_VAULT_ENV, "   ")
-        monkeypatch.setattr("agent_takkub.vault_mirror._DEFAULT_VAULT", good)
-        assert _resolve_vault_dir() == good
-
-    def test_default_constant_points_at_expected_layout(self) -> None:
-        # Guard against an accidental rename of the default location.
-        # Default is a neutral `~/second-brain`; users point at their real
-        # vault via $TAKKUB_VAULT_DIR. Renaming this without updating the
-        # README / docs is a footgun.
-        assert _DEFAULT_VAULT.name == "second-brain"
-        assert _DEFAULT_VAULT.parent == _DEFAULT_VAULT.home()
 
 
 class TestRenderDecisionNote:

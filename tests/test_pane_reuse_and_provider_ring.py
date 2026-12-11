@@ -470,3 +470,30 @@ class TestSpawnFailureHop:
         warn.assert_not_called()
         assert any(c.kwargs.get("kind") == "spawn-provider-hop" for c in notify.call_args_list)
         assert any(ms == 1_500 for ms, _cb in scheduled)
+
+    def test_queued_task_keeps_its_ids_across_the_spawn_failure_hop_1083(
+        self, orch, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(provider_config, "_provider_available", lambda p: True)
+        scheduled: list = []
+        monkeypatch.setattr(
+            "agent_takkub.orchestrator.QTimer.singleShot",
+            lambda ms, cb: scheduled.append((ms, cb)),
+        )
+        with (
+            patch.object(orch, "spawn", return_value=(False, "PtySpawnTimeout: hung")),
+            patch.object(orch, "_notify_lead"),
+        ):
+            orch._assign_dispatch(
+                "backend",
+                str(tmp_path),
+                "task",
+                project=TEST_PROJECT,
+                _queued_task_id="031b04ab" * 4,
+                _queued_backlog_id="3b48c188",
+            )
+            with patch.object(orch, "_assign_dispatch", return_value=(True, "ok")) as again:
+                next(cb for ms, cb in scheduled if ms == 1_500)()
+        assert again.call_args.kwargs["_queued_task_id"] == "031b04ab" * 4
+        assert again.call_args.kwargs["_queued_backlog_id"] == "3b48c188"
+        assert again.call_args.kwargs["provider"] == "codex"

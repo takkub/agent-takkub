@@ -18,6 +18,7 @@ from agent_takkub.doctor import Finding, Status, check_rtk_ripgrep, run_all_chec
 def test_no_findings_when_rtk_itself_is_not_installed(monkeypatch):
     monkeypatch.setattr(rtk_helper, "rtk_binary_available", lambda: False)
     monkeypatch.setattr(doctor.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(rtk_helper, "rtk_version", lambda: (0, 39, 0), raising=False)
 
     assert check_rtk_ripgrep() == []
 
@@ -34,6 +35,7 @@ def test_no_findings_when_ripgrep_is_already_on_path(monkeypatch):
 def test_warns_when_rtk_present_but_ripgrep_missing(monkeypatch):
     monkeypatch.setattr(rtk_helper, "rtk_binary_available", lambda: True)
     monkeypatch.setattr(doctor.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(rtk_helper, "rtk_version", lambda: (0, 39, 0), raising=False)
 
     findings = check_rtk_ripgrep()
 
@@ -50,6 +52,7 @@ def test_warns_when_rtk_present_but_ripgrep_missing(monkeypatch):
 def test_fix_hint_is_platform_specific(monkeypatch):
     monkeypatch.setattr(rtk_helper, "rtk_binary_available", lambda: True)
     monkeypatch.setattr(doctor.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(rtk_helper, "rtk_version", lambda: (0, 39, 0), raising=False)
 
     monkeypatch.setattr(sys, "platform", "win32")
     win_hint = check_rtk_ripgrep()[0].fix_hint
@@ -92,3 +95,11 @@ def test_run_all_checks_never_crashes_when_rtk_missing_entirely(monkeypatch):
         f.category == "doctor" and f.name == "check_rtk_ripgrep" and f.status == Status.FAIL
         for f in findings
     )
+
+
+def test_no_warning_on_rtk_1_3_which_runs_without_ripgrep_1081(monkeypatch):
+    monkeypatch.setattr(rtk_helper, "rtk_binary_available", lambda: True)
+    monkeypatch.setattr(doctor.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(rtk_helper, "rtk_version", lambda: (1, 3, 0))
+
+    assert check_rtk_ripgrep() == []

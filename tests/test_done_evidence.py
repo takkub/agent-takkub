@@ -82,7 +82,6 @@ def _register_pane(orch: Orchestrator, role: str, project: str, session=None) ->
 
 def _mock_done(orch: Orchestrator) -> None:
     orch._save_decision_note = MagicMock()  # type: ignore[assignment]
-    orch._write_hot_md = MagicMock()  # type: ignore[assignment]
 
 
 def _shot_dir(tmp_path, project: str, sub: str = "screenshots"):

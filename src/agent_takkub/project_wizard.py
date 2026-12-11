@@ -9,6 +9,7 @@ initialised in ``MainWindow.__init__``.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -51,6 +52,111 @@ def repo_dir_name_from_url(url: str) -> str:
     if tail.endswith(".git"):
         tail = tail[: -len(".git")]
     return tail.strip()
+
+
+def clone_target_error(url: str, parent_text: str, folder: str) -> tuple[str, str] | None:
+    """Validation shared by the Qt and web clone dialogs → (title, message) or None."""
+    parent = Path(parent_text.strip() or "")
+    url = url.strip()
+    folder = folder.strip()
+    if not url:
+        return "ขาด URL", "กรอก URL ของ repo ก่อน"
+    if not parent_text.strip() or not parent.is_dir():
+        return "โฟลเดอร์ไม่ถูกต้อง", "โฟลเดอร์ปลายทางต้องมีอยู่จริง"
+    if not folder or folder in (".", "..") or "/" in folder or "\\" in folder:
+        return "ชื่อโฟลเดอร์ไม่ถูกต้อง", "ใส่ชื่อโฟลเดอร์ที่ไม่มี / หรือ \\"
+    if (parent / folder).exists():
+        return (
+            "โฟลเดอร์มีอยู่แล้ว",
+            f"'{parent / folder}' มีอยู่แล้ว — ใช้ Import โฟลเดอร์ หรือเปลี่ยนชื่อ",
+        )
+    return None
+
+
+def collect_map_paths(p: Path, picks: list[tuple[Path, str]]) -> dict[str, str]:
+    """(subdir, typed key) pairs → {key: posix path}; shared by the Qt and web map dialogs."""
+    paths: dict[str, str] = {}
+    for sub_path, key in picks:
+        key = key.strip()
+        if key:
+            paths[key] = str(sub_path.resolve().as_posix())
+    if not paths:
+        paths["main"] = str(p.resolve().as_posix())
+    return paths
+
+
+RULES_EMPTY_WARNING = (
+    "Cannot save empty rules",
+    "The editor is empty. Add content or cancel to discard.",
+)
+
+
+def rules_editor_texts(project_name: str, file_name: str) -> tuple[str, str]:
+    """(window title, field label) — shared by the Qt and web rules editors."""
+    hint = " (claude, codex, agy, opencode, cursor อ่านไฟล์นี้)" if file_name == "AGENTS.md" else ""
+    return (
+        f"Project rules — {project_name}/{file_name}",
+        f"Edit {project_name}/{file_name}{hint}:",
+    )
+
+
+def _rules_editor_web(parent, content: str, project_name: str, file_name: str) -> str | None:
+    """Web rules editor -> text to save | None (cancel). Raises if the host fails."""
+    from . import dialog_web
+
+    title, label = rules_editor_texts(project_name, file_name)
+    text = content
+    while True:
+        dlg = dialog_web.WebDialog(
+            parent,
+            {
+                "title": title,
+                "width": 720,
+                "blocks": [
+                    {
+                        "type": "multiline",
+                        "id": "rules",
+                        "label": label,
+                        "value": text,
+                        "rows": 18,
+                        "mono": True,
+                    }
+                ],
+                "buttons": [
+                    {"id": "cancel", "text": "Cancel"},
+                    {"id": "save", "text": "Save", "kind": "primary"},
+                ],
+                "default": "",
+                "cancel": "cancel",
+            },
+        )
+        bid, vals = dlg.run(parent)
+        failed = dlg.failed
+        dlg.deleteLater()
+        if failed:
+            raise RuntimeError("web dialog failed")
+        if bid != "save":
+            return None
+        text = str(vals.get("rules") or "")
+        if text.strip():
+            return text
+        dialog_web.message_box(parent, "warning", RULES_EMPTY_WARNING[0], RULES_EMPTY_WARNING[1])
+
+
+def _browse_action(field: str, title: str):
+    """on_action for a web dialog: OS folder picker → writes the chosen path into ``field``."""
+
+    def handler(dlg, name: str, args: dict) -> None:
+        if name != "browse":
+            return
+        from PyQt6.QtWidgets import QFileDialog
+
+        cur = str((args.get("values") or {}).get(field) or "")
+        d = QFileDialog.getExistingDirectory(dlg, title, cur)
+        if d:
+            dlg.update_schema({"values": {field: d}})
+
+    return handler
 
 
 class _GitCloneThread(QThread):
@@ -206,7 +312,22 @@ class ProjectWizardMixin:
             QVBoxLayout,
         )
 
-        from . import cockpit_theme
+        from . import cockpit_theme, dialog_web
+
+        if dialog_web.enabled():
+            try:
+                clip = QApplication.clipboard().text()
+            except Exception:
+                clip = ""
+            try:
+                got = self._ask_clone_target_web(
+                    clip.strip() if looks_like_git_url(clip) else "",
+                    str(self._default_clone_parent()),
+                )
+            except Exception:
+                got = NotImplemented
+            if got is not NotImplemented:
+                return got
 
         dialog = cockpit_theme.CockpitDialog(self)
         dialog.setWindowTitle("Clone โปรเจคจาก repo")
@@ -268,24 +389,9 @@ class ProjectWizardMixin:
         layout.addWidget(buttons)
 
         def _validate() -> None:
-            url = url_edit.text().strip()
-            parent = Path(parent_edit.text().strip() or "")
-            folder = name_edit.text().strip()
-            if not url:
-                QMessageBox.warning(dialog, "ขาด URL", "กรอก URL ของ repo ก่อน")
-                return
-            if not parent_edit.text().strip() or not parent.is_dir():
-                QMessageBox.warning(dialog, "โฟลเดอร์ไม่ถูกต้อง", "โฟลเดอร์ปลายทางต้องมีอยู่จริง")
-                return
-            if not folder or folder in (".", "..") or "/" in folder or "\\" in folder:
-                QMessageBox.warning(dialog, "ชื่อโฟลเดอร์ไม่ถูกต้อง", "ใส่ชื่อโฟลเดอร์ที่ไม่มี / หรือ \\")
-                return
-            if (parent / folder).exists():
-                QMessageBox.warning(
-                    dialog,
-                    "โฟลเดอร์มีอยู่แล้ว",
-                    f"'{parent / folder}' มีอยู่แล้ว — ใช้ Import โฟลเดอร์ หรือเปลี่ยนชื่อ",
-                )
+            err = clone_target_error(url_edit.text(), parent_edit.text(), name_edit.text())
+            if err is not None:
+                QMessageBox.warning(dialog, *err)
                 return
             dialog.accept()
 
@@ -295,9 +401,79 @@ class ProjectWizardMixin:
             return None
         return url_edit.text().strip(), Path(parent_edit.text().strip()) / name_edit.text().strip()
 
+    def _ask_clone_target_web(self, url: str, parent: str):
+        """Web version of ``_ask_clone_target`` → (url, dest) | None (cancel) | NotImplemented
+        (host failed → caller falls back to the Qt dialog). A failed validation shows the
+        same warning as Qt, then reopens the dialog with what was typed."""
+        from . import dialog_web
+
+        folder = repo_dir_name_from_url(url)
+        while True:
+            schema = {
+                "title": "Clone โปรเจคจาก repo",
+                "width": 560,
+                "blocks": [
+                    {
+                        "type": "text",
+                        "text": "กรอก URL ของ repo (https / ssh) แล้วเลือกโฟลเดอร์ที่จะ clone ลง",
+                        "muted": True,
+                    },
+                    {
+                        "type": "field",
+                        "id": "url",
+                        "label": "Repo URL",
+                        "value": url,
+                        "mono": True,
+                        "placeholder": "https://github.com/owner/repo.git  หรือ  git@github.com:owner/repo.git",
+                    },
+                    {
+                        "type": "field",
+                        "id": "parent",
+                        "label": "Clone ลงใน",
+                        "value": parent,
+                        "mono": True,
+                        "browse": "browse",
+                    },
+                    {
+                        "type": "field",
+                        "id": "name",
+                        "label": "ชื่อโฟลเดอร์",
+                        "value": folder,
+                        "placeholder": "เว้นว่าง = เติมให้จาก URL",
+                    },
+                ],
+                "buttons": [
+                    {"id": "cancel", "text": "ยกเลิก"},
+                    {"id": "clone", "text": "Clone", "kind": "primary"},
+                ],
+                "default": "clone",
+                "cancel": "cancel",
+            }
+            dlg = dialog_web.WebDialog(
+                self, schema, on_action=_browse_action("parent", "เลือกโฟลเดอร์ปลายทาง")
+            )
+            btn, vals = dlg.run(self)
+            failed = dlg.failed
+            dlg.deleteLater()
+            if failed:
+                return NotImplemented
+            if btn != "clone":
+                return None
+            url = str(vals.get("url", ""))
+            parent = str(vals.get("parent", ""))
+            folder = str(vals.get("name", "")).strip() or repo_dir_name_from_url(url)
+            err = clone_target_error(url, parent, folder)
+            if err is None:
+                return url.strip(), Path(parent.strip()) / folder
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, *err)
+
     def _run_git_clone_with_ui(self, url: str, dest: Path) -> bool:
         """Run ``git clone`` on a worker thread behind a busy dialog.  True on success."""
         from PyQt6.QtWidgets import QDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout
+
+        from . import dialog_web
 
         busy = QDialog(self)
         busy.setWindowTitle("กำลัง clone…")
@@ -314,27 +490,52 @@ class ProjectWizardMixin:
         thread = _GitCloneThread(url, dest, parent=self)
         ok_holder: list[bool] = [False]
         error_holder: list[str | None] = [None]
+        web: list = [None]  # the live WebDialog (None → the Qt ``busy`` window is the closer)
+
+        def _close(accepted: bool) -> None:
+            if web[0] is not None:
+                web[0]._finish("ok" if accepted else "fail", {})
+            elif accepted:
+                busy.accept()
+            else:
+                busy.reject()
 
         def on_cloned(_path: str) -> None:
             ok_holder[0] = True
-            busy.accept()
+            _close(True)
 
         def on_failed(msg: str) -> None:
             error_holder[0] = msg
-            busy.reject()
+            _close(False)
 
         def on_cancel() -> None:
             thread.cancel()
             thread.wait(3000)
-            busy.reject()
+            _close(False)
 
         thread.progress.connect(prog.setText)
         thread.cloned.connect(on_cloned)
         thread.failed.connect(on_failed)
         btn_cancel.clicked.connect(on_cancel)
 
-        thread.start()
-        busy.exec()
+        wdlg = None
+        if dialog_web.enabled():
+            try:
+                wdlg = self._clone_busy_web(url, dest, thread, on_cancel)
+            except Exception:
+                wdlg = None
+        if wdlg is not None:
+            web[0] = wdlg
+            thread.start()
+            wdlg.run(self)
+            if wdlg.failed:  # host died: finish on the Qt window unless git already ended
+                web[0] = None
+                if not (ok_holder[0] or error_holder[0]) and thread.isRunning():
+                    busy.exec()
+            wdlg.deleteLater()
+        else:
+            thread.start()
+            busy.exec()
         # Same hazard as the rules generator: Esc / window-close bypasses
         # on_cancel, so always cancel + join before deleteLater().
         if thread.isRunning():
@@ -350,6 +551,40 @@ class ProjectWizardMixin:
         if error_holder[0] and error_holder[0] != "ยกเลิกแล้ว":
             QMessageBox.warning(self, "Clone ไม่สำเร็จ", error_holder[0])
         return False
+
+    def _clone_busy_web(self, url: str, dest: Path, thread, on_cancel):
+        """Web busy window for ``git clone``: live % from git's own progress lines.
+        Cancel (button or Esc) runs the same ``on_cancel`` as the Qt button."""
+        import re
+
+        from . import dialog_web
+
+        head = {"type": "text", "text": f"git clone {url}\n→ {dest}"}
+        schema = {
+            "title": "กำลัง clone…",
+            "width": 480,
+            "blocks": [head, {"type": "progress", "label": "เริ่ม clone…"}],
+            "buttons": [{"id": "cancel", "text": "ยกเลิก"}],
+            "default": "cancel",
+            "cancel": "cancel",
+        }
+
+        def finish(btn: str, _vals: dict) -> None:
+            if btn == "cancel":
+                on_cancel()
+
+        dlg = dialog_web.WebDialog(self, schema, on_finish=finish)
+
+        def on_progress(line: str) -> None:
+            m = re.search(r"(\d+)%", line)
+            bar: dict = {"type": "progress", "label": line}
+            if m:
+                bar["value"] = int(m.group(1))
+                bar["label"] = re.sub(r"\s*\d+%", "", line)  # the bar prints the % itself
+            dlg.update_schema({"blocks": [head, bar]})
+
+        thread.progress.connect(on_progress)
+        return dlg
 
     def _import_existing_project(self) -> None:
         """Original add-project flow: select folder → map paths → save."""
@@ -387,12 +622,9 @@ class ProjectWizardMixin:
 
         from . import project_template
         from .config import load_projects, slugify_project_name
-        from .new_project_dialog import NewProjectDialog
+        from .new_project_dialog import ask_new_project
 
-        dlg = NewProjectDialog(self, default_parent=self._default_clone_parent())
-        if dlg.exec() != NewProjectDialog.DialogCode.Accepted:
-            return
-        picked = dlg.result_value()
+        picked = ask_new_project(self, self._default_clone_parent())
         if picked is None:
             return
         display_name, target, sel = picked
@@ -474,18 +706,32 @@ class ProjectWizardMixin:
             subs = sorted(p.iterdir(), key=lambda x: x.name)
         except PermissionError:
             subs = []
+        entries: list[tuple[Path, str]] = []  # (subdir, pre-filled key)
         for sub in subs:
             if sub.is_dir() and not sub.name.startswith("."):
-                le = QLineEdit()
-                le.setPlaceholderText("key (e.g. web, api)")
                 sub_posix = str(sub.resolve().as_posix())
-                if sub_posix in existing_paths_rev:
-                    le.setText(existing_paths_rev[sub_posix])
-                form.addRow(sub.name, le)
-                inputs[sub.name] = (sub, le)
+                entries.append((sub, existing_paths_rev.get(sub_posix, "")))
 
-        if not inputs:
+        if not entries:
             return {"main": str(p.resolve().as_posix())}
+
+        from . import dialog_web
+
+        if dialog_web.enabled():
+            try:
+                web_paths = self._run_map_paths_web(p, name, entries)
+            except Exception:
+                web_paths = NotImplemented
+            if web_paths is not NotImplemented:
+                return web_paths
+
+        for sub, prefill in entries:
+            le = QLineEdit()
+            le.setPlaceholderText("key (e.g. web, api)")
+            if prefill:
+                le.setText(prefill)
+            form.addRow(sub.name, le)
+            inputs[sub.name] = (sub, le)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -497,16 +743,51 @@ class ProjectWizardMixin:
         if dialog.exec() != cockpit_theme.CockpitDialog.DialogCode.Accepted:
             return None
 
-        paths: dict[str, str] = {}
-        for _sub_name, (sub_path, le) in inputs.items():
-            key = le.text().strip()
-            if key:
-                paths[key] = str(sub_path.resolve().as_posix())
+        return collect_map_paths(p, [(sub_path, le.text()) for sub_path, le in inputs.values()])
 
-        if not paths:
-            paths["main"] = str(p.resolve().as_posix())
+    def _run_map_paths_web(self, p: Path, name: str, entries: list[tuple[Path, str]]):
+        """Web version of the map-paths dialog → {key: path} | None (cancel) | NotImplemented."""
+        from . import dialog_web
 
-        return paths
+        blocks: list[dict] = [
+            {
+                "type": "text",
+                "muted": True,
+                "text": "Map subdirectories to role keys (e.g., 'web', 'api').\nLeave blank to ignore a directory.",
+            }
+        ]
+        for i, (sub, prefill) in enumerate(entries):
+            blocks.append(
+                {
+                    "type": "field",
+                    "id": f"k{i}",
+                    "label": sub.name,
+                    "value": prefill,
+                    "placeholder": "key (e.g. web, api)",
+                }
+            )
+        schema = {
+            "title": f"Configure Project Paths: {name}",
+            "width": 480,
+            "blocks": blocks,
+            "buttons": [
+                {"id": "cancel", "text": "Cancel"},
+                {"id": "ok", "text": "OK", "kind": "primary"},
+            ],
+            "default": "ok",
+            "cancel": "cancel",
+        }
+        dlg = dialog_web.WebDialog(self, schema)
+        btn, vals = dlg.run(self)
+        failed = dlg.failed
+        dlg.deleteLater()
+        if failed:
+            return NotImplemented
+        if btn != "ok":
+            return None
+        return collect_map_paths(
+            p, [(sub, str(vals.get(f"k{i}", ""))) for i, (sub, _k) in enumerate(entries)]
+        )
 
     def _save_and_open_project(
         self,
@@ -574,7 +855,7 @@ class ProjectWizardMixin:
             name, proj = active_project()
 
         if not name or not proj:
-            QMessageBox.information(self, "No active project", "No project is currently active.")
+            QMessageBox.information(self, "ยังไม่ได้เปิดโปรเจค", "ตอนนี้ไม่มีโปรเจคที่ใช้งานอยู่")
             return
 
         # Resolve the project root via the SAME logic Lead uses to find its
@@ -583,7 +864,7 @@ class ProjectWizardMixin:
         # `app-web/` subfolder.
         root_str = lead_cwd(project_name)
         if not root_str:
-            QMessageBox.information(self, "No paths", f"Project '{name}' has no configured paths.")
+            QMessageBox.information(self, "ไม่มี path", f"โปรเจค '{name}' ยังไม่ได้ตั้งค่า path")
             return
 
         project_root = Path(root_str)
@@ -598,6 +879,13 @@ class ProjectWizardMixin:
 
     def _show_rules_editor_dialog(self, content: str, project_name: str, file_name: str):
         """Editable rules dialog. Returns the text to save, or None (cancel)."""
+        from . import dialog_web
+
+        if dialog_web.enabled():
+            try:
+                return _rules_editor_web(self, content, project_name, file_name)
+            except Exception:
+                logging.getLogger(__name__).exception("web rules editor failed; using Qt")
         from PyQt6.QtWidgets import (
             QHBoxLayout,
             QLabel,
@@ -612,11 +900,11 @@ class ProjectWizardMixin:
         # root cause of the "unstyled light dialog with dark text area"
         # finding for the Rules Editor.
         dlg = cockpit_theme.CockpitDialog(self)
-        dlg.setWindowTitle(f"Project rules — {project_name}/{file_name}")
+        title, label = rules_editor_texts(project_name, file_name)
+        dlg.setWindowTitle(title)
         dlg.resize(680, 500)
         lay = QVBoxLayout(dlg)
-        hint = " (claude, codex, agy, opencode, cursor อ่านไฟล์นี้)" if file_name == "AGENTS.md" else ""
-        lay.addWidget(QLabel(f"Edit {project_name}/{file_name}{hint}:"))
+        lay.addWidget(QLabel(label))
         editor = QPlainTextEdit(dlg)
         editor.setPlainText(content)
         lay.addWidget(editor)
@@ -636,11 +924,7 @@ class ProjectWizardMixin:
             if not text.strip():
                 from PyQt6.QtWidgets import QMessageBox
 
-                QMessageBox.warning(
-                    dlg,
-                    "Cannot save empty rules",
-                    "The editor is empty. Add content or cancel to discard.",
-                )
+                QMessageBox.warning(dlg, *RULES_EMPTY_WARNING)
                 return
             outcome[0] = text
             dlg.accept()
@@ -655,22 +939,14 @@ class ProjectWizardMixin:
         """Edit an existing project's description and paths in-place (no restart needed)."""
         from pathlib import Path
 
-        from PyQt6.QtWidgets import (
-            QDialog,
-            QDialogButtonBox,
-            QFileDialog,
-            QFormLayout,
-            QLineEdit,
-            QMessageBox,
-            QVBoxLayout,
-        )
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
-        from .config import load_projects, save_projects_json
+        from .config import load_projects
 
         data = load_projects()
         existing = (data.get("projects") or {}).get(proj_name, {})
         if not existing:
-            QMessageBox.warning(self, "Project not found", f"Project '{proj_name}' not found.")
+            QMessageBox.warning(self, "ไม่พบโปรเจค", f"ไม่พบโปรเจค '{proj_name}'")
             return
 
         existing_paths: dict[str, str] = existing.get("paths", {})
@@ -695,6 +971,55 @@ class ProjectWizardMixin:
             p = Path(dir_path)
 
         # Step 1: description dialog
+        new_desc = self._ask_project_description_web(proj_name, existing_desc)
+        if new_desc is None:
+            return
+        if new_desc is NotImplemented:
+            new_desc = self._ask_project_description_qt(proj_name, existing_desc)
+            if new_desc is None:
+                return
+
+        # Step 2: paths mapping dialog (pre-fills existing mapping automatically)
+        paths = self._run_map_paths_dialog(p, project_name=proj_name)
+        if paths is None:
+            return
+        self._finish_edit_project(proj_name, new_desc, paths, existing_presets)
+
+    def _ask_project_description_web(self, proj_name: str, existing_desc: str):
+        """Description step, web: str | None (cancel) | NotImplemented (use Qt)."""
+        from . import dialog_web
+
+        if not dialog_web.enabled():
+            return NotImplemented
+        try:
+            schema = {
+                "title": f"Edit project: {proj_name}",
+                "width": 440,
+                "blocks": [
+                    {"type": "field", "id": "desc", "label": "Description:", "value": existing_desc}
+                ],
+                "buttons": [
+                    {"id": "cancel", "text": "Cancel"},
+                    {"id": "ok", "text": "OK", "kind": "primary"},
+                ],
+                "default": "ok",
+                "cancel": "cancel",
+            }
+            dlg = dialog_web.WebDialog(self, schema)
+            btn, vals = dlg.run(self)
+            failed = dlg.failed
+            dlg.deleteLater()
+        except Exception:
+            return NotImplemented
+        if failed:
+            return NotImplemented
+        if btn != "ok":
+            return None
+        return str(vals.get("desc", "")).strip() or existing_desc
+
+    def _ask_project_description_qt(self, proj_name: str, existing_desc: str):
+        from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QVBoxLayout
+
         dlg = QDialog(self)
         dlg.setWindowTitle(f"Edit project: {proj_name}")
         dlg.resize(420, 130)
@@ -711,22 +1036,23 @@ class ProjectWizardMixin:
         lay.addWidget(buttons)
 
         if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+            return None
+        return desc_edit.text().strip() or existing_desc
 
-        new_desc = desc_edit.text().strip() or existing_desc
+    def _finish_edit_project(
+        self, proj_name: str, new_desc: str, paths: dict, existing_presets: list
+    ) -> None:
+        from PyQt6.QtWidgets import QMessageBox
 
-        # Step 2: paths mapping dialog (pre-fills existing mapping automatically)
-        paths = self._run_map_paths_dialog(p, project_name=proj_name)
-        if paths is None:
-            return
+        from .config import load_projects, save_projects_json
 
         # Step 3: validate all configured paths exist on disk
         missing = [v for v in paths.values() if not Path(v).exists()]
         if missing:
             QMessageBox.warning(
                 self,
-                "Invalid paths",
-                "These paths do not exist:\n" + "\n".join(missing),
+                "path ไม่ถูกต้อง",
+                "ไม่มี path เหล่านี้:\n" + "\n".join(missing),
             )
             return
 

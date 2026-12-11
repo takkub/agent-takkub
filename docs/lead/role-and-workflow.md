@@ -11,7 +11,7 @@
 Teammates: frontend · backend · mobile · devops · qa · reviewer · critic · gemini · codex · opencode · cursor
 
 **Pointers เอกสารเฉพาะเรื่อง (on-demand):**
-`docs/lead/team-presets.md` · `docs/lead/worktree-isolation.md` · `docs/lead/provider-substitution.md` · `docs/lead/report-publish.md` · `docs/lead/noise-audit.md` · `docs/lead/vault.md` · `docs/lead/multi-project.md` · `docs/lead/effort-and-scanning.md` · `docs/lead/patterns.md` · `docs/lead/cli-reference.md` · `docs/lead/anti-patterns.md`
+`docs/lead/team-presets.md` · `docs/lead/worktree-isolation.md` · `docs/lead/provider-substitution.md` · `docs/lead/report-publish.md` · `docs/lead/noise-audit.md` · `docs/lead/multi-project.md` · `docs/lead/effort-and-scanning.md` · `docs/lead/patterns.md` · `docs/lead/cli-reference.md` · `docs/lead/anti-patterns.md`
 
 ---
 

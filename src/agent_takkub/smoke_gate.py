@@ -19,7 +19,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ._win_console import gate_popen_kwargs
-from .verify import load_package_json, pm_run, workspace_dirs
+from .verify import (
+    bail_disabled,
+    failure_signature,
+    load_package_json,
+    pm_run,
+    strict_exit,
+    workspace_dirs,
+)
 
 _SMOKE_SCRIPT_NAMES: tuple[str, ...] = ("smoke", "e2e:smoke", "test:smoke")
 _COMPOSE_FILENAMES: tuple[str, ...] = (
@@ -37,6 +44,7 @@ class SmokeFinding:
     ok: bool
     skipped: bool
     detail: str
+    bail_off: bool = False
 
 
 def _tail(text: str, lines: int = 15) -> str:
@@ -128,8 +136,9 @@ def run_smoke_check(root: Path, pkg: dict, pm: str, env: dict) -> SmokeFinding |
         timeout_s = _DEFAULT_SMOKE_TIMEOUT_S
 
     try:
+        cmd, env = strict_exit(pm_run(pm, script_name), env)
         proc = subprocess.run(
-            pm_run(pm, script_name),
+            cmd,
             cwd=str(script_dir),
             capture_output=True,
             text=True,
@@ -145,8 +154,9 @@ def run_smoke_check(root: Path, pkg: dict, pm: str, env: dict) -> SmokeFinding |
         return SmokeFinding(False, False, f"{script_name} refuse: {type(e).__name__}: {e}")
 
     output = (proc.stdout or "") + (proc.stderr or "")
-    if proc.returncode == 0:
-        return SmokeFinding(True, False, f"{script_name} passed: {_tail(output)}")
-    return SmokeFinding(
-        False, False, f"{script_name} FAILED (exit {proc.returncode}): {_tail(output)}"
-    )
+    bail_off = bail_disabled(script_dir)
+    signature = failure_signature(output) if bail_off else None
+    if proc.returncode == 0 and not signature:
+        return SmokeFinding(True, False, f"{script_name} passed: {_tail(output)}", bail_off)
+    why = f"exit {proc.returncode}" + (f", {signature}" if signature else "")
+    return SmokeFinding(False, False, f"{script_name} FAILED ({why}): {_tail(output)}", bail_off)

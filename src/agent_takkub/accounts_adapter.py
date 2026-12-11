@@ -135,21 +135,31 @@ def claude_login_status(config_dir: Path, *, is_default: bool = False) -> LoginS
     credential file reports UNKNOWN there rather than borrowing the default
     account's state.
     """
-    from .limit_status import _normalize_credentials, _read_keychain_credentials
+    from .limit_status import (
+        _has_access_token,
+        _normalize_credentials,
+        _read_keychain_credentials,
+    )
 
     email = _claude_email(config_dir)
     raw = _read_json(config_dir / ".credentials.json")
     # Keychain consult is gated on the home dir actually existing: a signed-in
     # claude always has its config dir, and skipping the `security` subprocess
     # for a non-existent dir keeps page builds (and tests) cheap.
-    if raw is None and is_default and sys.platform == "darwin" and config_dir.is_dir():
+    # A token-less file is consulted too: macOS can leave such a stub behind
+    # while the real credential sits in the Keychain.
+    keychain_unreadable = False
+    has_file_token = raw is not None and _has_access_token(raw)
+    if not has_file_token and is_default and sys.platform == "darwin" and config_dir.is_dir():
         blob = _read_keychain_credentials()
+        keychain_unreadable = blob == ""
         if blob:
             try:
                 parsed = json.loads(blob)
                 raw = parsed if isinstance(parsed, dict) else None
             except ValueError:
                 raw = None
+            keychain_unreadable = raw is None
 
     plan: str | None = None
     has_token = False
@@ -177,6 +187,8 @@ def claude_login_status(config_dir: Path, *, is_default: bool = False) -> LoginS
         # is signed in — e.g. Windows Credential Manager / a named profile's
         # macOS Keychain entry holds the token, not a file.
         return LoginStatus(LOGGED_IN, email, plan, plan_note)
+    if keychain_unreadable:
+        return LoginStatus(UNKNOWN, "อ่าน macOS Keychain ไม่ได้", plan, plan_note)
     if raw is not None:
         return LoginStatus(LOGGED_OUT, "ไฟล์ credential ไม่มี token — login ใหม่", plan, plan_note)
     if sys.platform == "darwin" and not is_default:
@@ -236,13 +248,19 @@ def gemini_login_status() -> LoginStatus:
     (``PROVIDER_ISOLATION_GAPS``), so this is only ever asked about the
     default row. An EXPIRED access token still counts as logged in (agy
     refreshes it itself); only "no keyring item at all" means logged out."""
-    from .provider_usage import _parse_gemini_keyring_token, _read_gemini_keyring_secret
+    from .provider_usage import (
+        KEYRING_UNREADABLE,
+        _parse_gemini_keyring_token,
+        _read_gemini_keyring_secret,
+    )
 
     if sys.platform not in ("win32", "darwin"):
         return LoginStatus(UNKNOWN, "ยังอ่าน keyring ของ OS นี้ไม่ได้")
     secret = _read_gemini_keyring_secret()
     if secret is None:
         return LoginStatus(LOGGED_OUT, "ยังไม่ได้เข้าสู่ระบบ (ไม่พบ credential ใน keyring ของเครื่อง)")
+    if secret == KEYRING_UNREADABLE:
+        return LoginStatus(UNKNOWN, "อ่าน keyring ของเครื่องไม่ได้")
     if _parse_gemini_keyring_token(secret) is None:
         return LoginStatus(UNKNOWN, "credential ใน keyring อ่านไม่ออก — ลอง login agy ใหม่")
     return LoginStatus(LOGGED_IN, "")

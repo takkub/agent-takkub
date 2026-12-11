@@ -7,7 +7,7 @@ import threading
 import time
 from datetime import datetime
 
-from agent_takkub import auto_issue_signals, bg_pool, graft_autobuild
+from agent_takkub import auto_issue_signals, bg_pool
 
 
 def test_call_bounded_returns_default_then_hands_over_the_late_result():
@@ -34,30 +34,6 @@ def test_call_bounded_swallows_errors():
         raise OSError("disk")
 
     assert bg_pool.call_bounded("k-1044-err", boom, timeout=2, default=None) is None
-
-
-def test_live_resync_leaves_before_touching_the_disk_inside_its_throttle(tmp_path, monkeypatch):
-    monkeypatch.setattr(graft_autobuild, "_skip_env", lambda: False)
-    monkeypatch.setattr(graft_autobuild, "_graft_cli", lambda: "graft")
-    key = str(tmp_path.resolve())
-    monkeypatch.setitem(graft_autobuild._resolved_cwd_keys, str(tmp_path), key)
-    monkeypatch.setitem(graft_autobuild._last_live_resync, key, time.monotonic())
-
-    def no_disk(*_a, **_k):
-        raise AssertionError("resolve() ran inside the throttle window")
-
-    monkeypatch.setattr(graft_autobuild.Path, "resolve", no_disk)
-    graft_autobuild.resync_staging_only(str(tmp_path))
-
-
-def test_git_lookup_is_cached(monkeypatch):
-    seen = []
-    monkeypatch.setattr(graft_autobuild, "_git_bin_cache", None)
-    monkeypatch.setattr(
-        graft_autobuild.shutil, "which", lambda name: seen.append(name) or "/usr/bin/git"
-    )
-    assert graft_autobuild._git_bin() == graft_autobuild._git_bin() == "/usr/bin/git"
-    assert seen == ["git"]
 
 
 def test_long_stall_report_names_its_call_site_and_dedups_per_site(tmp_path, monkeypatch):

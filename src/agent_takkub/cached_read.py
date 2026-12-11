@@ -69,6 +69,12 @@ _lock = threading.Lock()
 # (path, parser identity) -> (signature, parsed value, monotonic time of the
 # last stat that confirmed the signature, True when that stat saw a recent write)
 _cache: dict[tuple[str, str], tuple[tuple[int, int, int], Any, float, bool]] = {}
+# Last successful parse of the keys read with `ui_nowait`. Outlives `_cache`
+# (overflow clear, failed revalidate, invalidate) so the Qt thread never
+# answers *missing* for a setting it has already read. Only a deleted file
+# drops an entry. Bounded by the few `ui_nowait` callers.
+_ui_keys: set[tuple[str, str]] = set()
+_last_good: dict[tuple[str, str], Any] = {}
 # Bumped by `invalidate()`. A read that was already past its `open()` when a
 # writer replaced the file and invalidated used to store what it had read
 # afterwards — the old content, back in the cache as if confirmed, and the
@@ -86,6 +92,7 @@ def read_cached(
     missing: Any = None,
     encoding: str = "utf-8",
     stale_ok: bool = False,
+    ui_nowait: bool = False,
 ) -> Any:
     """Return ``parse(text_of(path))``, reusing the last parsed value while
     the file's stat signature is unchanged.
@@ -94,15 +101,27 @@ def read_cached(
     ``OSError`` from the read and any exception from *parse* propagate — the
     callers already have their own fail-open handling and expectations, this
     helper only removes the redundant I/O.
+
+    *ui_nowait* (#1085): on the Qt thread never touch the disk, whatever the
+    entry's age — serve the last parse (or *missing* when nothing is cached)
+    and read on the shared pool. A caller using it must prime the cache at
+    boot and after its own writes, or its first answer there is *missing*.
+    Once a key was read successfully, that value (not *missing*) is served
+    while the cache entry is gone, until the file itself is deleted.
     """
     path_key = os.fspath(path)
     parser_key = f"{parse.__module__}.{parse.__qualname__}"
     key = (path_key, parser_key)
     mono = time.monotonic()
     with _lock:
+        if ui_nowait:
+            _ui_keys.add(key)
         hit = _cache.get(key)
     if hit is not None and not hit[3] and mono - hit[2] < _STAT_TTL_S:
         return hit[1]
+    if ui_nowait and _ui_thread_ident == _get_ident() and not getattr(_tls, "sync", 0):
+        _revalidate_async(key, path_key, parse, missing, encoding)
+        return _last_good.get(key, missing) if hit is None else hit[1]
     if (
         hit is not None
         and mono - hit[2] < _STALE_MAX_S
@@ -195,6 +214,7 @@ def _read_now(key, path_key, parse, missing, encoding, hit, mono) -> Any:
     except FileNotFoundError:
         with _lock:
             _cache.pop(key, None)
+            _last_good.pop(key, None)
         return missing
     sig = (st.st_mtime_ns, st.st_size, st.st_ino)
     # abs(): a filesystem timestamp slightly AHEAD of time.time() (clock/FS
@@ -213,6 +233,8 @@ def _read_now(key, path_key, parse, missing, encoding, hit, mono) -> Any:
             if len(_cache) >= _MAX_ENTRIES:
                 _cache.clear()
             _cache[key] = (sig, value, mono, recent)
+            if key in _ui_keys:
+                _last_good[key] = value
     return value
 
 

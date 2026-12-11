@@ -20,7 +20,7 @@ credential" button, and Knowledge is a pure read-only status panel (plus the
 Context Strategy control, which write-throughs on click — see
 `_on_kd_ctx_strategy_clicked`).
 
-Every health/subprocess/network call (`graft --version`, a design-tool
+Every health/subprocess/network call (an Obsidian probe, a design-tool
 connectivity probe) runs on a background `QThread` — a "run() emits
 result-or-Exception, one `resultReady` signal" shape — never on the Qt main
 thread. Nothing here fetches eagerly at view-construction time — even
@@ -283,7 +283,7 @@ class KnowledgeDesignSettingsMixin:
         p_lay.addLayout(header_row)
 
         self._kd_knowledge_rows: dict[str, tuple[QWidget, QLabel]] = {}
-        for name in ("Brain", "Obsidian", "Graft"):
+        for name in ("Brain",):
             row = QWidget(panel)
             row.setObjectName("providerRow")
             row_lay = QHBoxLayout(row)
@@ -687,8 +687,6 @@ def _skill_learning_status_text() -> str:
 
 def _collect_knowledge_status(project: str | None) -> dict[str, tuple[bool | None, str]]:
     from .core.brain.store import BrainStore
-    from .doctor import Status as DoctorStatus
-    from .doctor import check_graft, check_obsidian
 
     out: dict[str, tuple[bool | None, str]] = {}
 
@@ -697,32 +695,6 @@ def _collect_knowledge_status(project: str | None) -> dict[str, tuple[bool | Non
         out["Brain"] = (True, f"{total} record(s)")
     except Exception as e:
         out["Brain"] = (False, f"อ่านไม่สำเร็จ: {e}")
-
-    try:
-        findings = check_obsidian()
-        worst_ok = all(f.status != DoctorStatus.FAIL for f in findings)
-        out["Obsidian"] = (
-            worst_ok,
-            "; ".join(f"{f.name}={f.detail}" for f in findings[:3]) or "no data",
-        )
-    except Exception as e:
-        out["Obsidian"] = (False, f"ตรวจสอบไม่สำเร็จ: {e}")
-
-    try:
-        findings = check_graft()
-        cli_finding = next((f for f in findings if f.name == "cli"), None)
-        if cli_finding is None:
-            out["Graft"] = (None, "graft CLI ไม่พบใน PATH")
-        else:
-            size_finding = next((f for f in findings if f.name == "store-size"), None)
-            detail = (
-                f"{cli_finding.detail}  —  {size_finding.detail}"
-                if size_finding is not None
-                else cli_finding.detail
-            )
-            out["Graft"] = (cli_finding.status != DoctorStatus.FAIL, detail)
-    except Exception as e:
-        out["Graft"] = (False, f"ตรวจสอบไม่สำเร็จ: {e}")
 
     return out
 

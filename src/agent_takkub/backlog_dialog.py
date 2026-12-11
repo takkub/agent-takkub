@@ -145,6 +145,35 @@ def _get_sev_style(sev: str) -> tuple[str, str, str]:
     return "MED", t.SEV_MED_TEXT, t.SEV_MED_BG
 
 
+def card_subline(item: dict) -> tuple[str, bool]:
+    """(text, is_blocked_reason) for the line under a card's title — shared by the
+    Qt card and the web board so both show the same source / reason / roles."""
+    st = item.get("status", "")
+    reason = (item.get("reason") or "").strip()
+    source = (item.get("source") or "").strip()
+    links = item.get("links") or []
+    if st == "blocked" and reason:
+        return f"⚠️ {reason}", True
+    if source:
+        icon = "👤" if "lead" in source.lower() else ("🔍" if "test" in source.lower() else "📁")
+        return f"{icon} {source}", False
+    if links:
+        roles = ", ".join(ln.get("role", "") for ln in links if ln.get("role"))
+        if roles:
+            return f"👤 {roles}", False
+    elif item.get("files"):
+        return f"📄 {', '.join(item['files'][:2])}", False
+    return "", False
+
+
+def card_age_text(item: dict) -> str:
+    """The age badge text of a card (``วันนี้`` / ``ดอง Nd`` / ``ปิดแล้ว``)."""
+    age = backlog.aging_days(item)
+    if item.get("status") not in backlog._OPEN_STATUSES:
+        return "ปิดแล้ว"
+    return "วันนี้" if age == 0 else f"ดอง {age}d"
+
+
 class MiniProgressBar(QWidget):
     """Mini 60x6px rounded progress bar matching Mockup A."""
 
@@ -324,9 +353,7 @@ class BacklogCardWidget(QFrame):
 
         # Age badge
         age = backlog.aging_days(self._item)
-        age_text = "วันนี้" if age == 0 else f"ดอง {age}d"
-        if self._item.get("status") not in backlog._OPEN_STATUSES:
-            age_text = "ปิดแล้ว"
+        age_text = card_age_text(self._item)
         age_fg = t.BADGE_AGE_WARN if age > 0 else t.TEXT_MUTED
         age_badge = QLabel(age_text, self)
         age_badge.setStyleSheet(f"""
@@ -352,28 +379,10 @@ class BacklogCardWidget(QFrame):
         layout.addWidget(title_lbl)
 
         # Subline or reason
-        st = self._item.get("status", "")
-        reason = (self._item.get("reason") or "").strip()
-        source = (self._item.get("source") or "").strip()
-        links = self._item.get("links") or []
-
-        sub_text = ""
+        sub_text, is_reason = card_subline(self._item)
         sub_style = f'color: {t.TEXT_MUTED}; font-family: "{sans}"; font-size: 10.5px;'
-
-        if st == "blocked" and reason:
-            sub_text = f"⚠️ {reason}"
+        if is_reason:
             sub_style = f'color: {t.STATE_BLOCKED_TEXT}; font-family: "{sans}"; font-size: 11px; font-style: italic;'
-        elif source:
-            icon = (
-                "👤" if "lead" in source.lower() else ("🔍" if "test" in source.lower() else "📁")
-            )
-            sub_text = f"{icon} {source}"
-        elif links:
-            roles = ", ".join(ln.get("role", "") for ln in links if ln.get("role"))
-            if roles:
-                sub_text = f"👤 {roles}"
-        elif self._item.get("files"):
-            sub_text = f"📄 {', '.join(self._item['files'][:2])}"
 
         if sub_text:
             self._has_subline = True
@@ -423,6 +432,8 @@ class BacklogDialog(cockpit_theme.CockpitDialog):
         self._order_mode = False
         self._picked: list[str] = []
         self._items: list[dict] = []
+        self._done = 0
+        self._total = 0
         super().__init__(parent)
         self.setWindowTitle(f"Backlog — {self._project}")
         self.setModal(True)
@@ -437,6 +448,27 @@ class BacklogDialog(cockpit_theme.CockpitDialog):
         self._build()
         self._reload()
         self._center_on_parent()
+
+    def exec(self) -> int:
+        """Modal, like the original. With ``TAKKUB_WEB_DIALOGS`` on the board is drawn
+        as HTML (``backlog_web``) with this dialog as its hidden model — every handler
+        below still does the work; any failure falls back to the Qt window."""
+        from . import dialog_web
+
+        if dialog_web.enabled():
+            try:
+                from .backlog_web import BacklogWebDialog
+
+                web = BacklogWebDialog(self.parentWidget(), self)
+                code = web.run()
+                web.deleteLater()
+                if not web.failed:
+                    return code
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).exception("web backlog failed; using Qt")
+        return super().exec()
 
     def retheme(self) -> None:
         if not hasattr(self, "_filter_btns"):
@@ -859,6 +891,7 @@ class BacklogDialog(cockpit_theme.CockpitDialog):
         total = payload_all.get("total", 0) if ok_all else 0
 
         # Update progress in header
+        self._done, self._total = done, total
         pct = round((done / total) * 100) if total > 0 else 0
         self._progress_lbl.setText(f"{done}/{total} เสร็จ ({pct}%)")
         self._progress_bar.set_progress(done, total)
@@ -1202,7 +1235,7 @@ class BacklogDialog(cockpit_theme.CockpitDialog):
             color: {t.TEXT_SECONDARY};
             background: transparent;
             border: 1px solid {t.BORDER_STRONG};
-            border-radius: 999px;
+            border-radius: 9px;
             padding: 3px 10px;
             font-family: "{sans}";
             font-size: 11.5px;

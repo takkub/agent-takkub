@@ -222,6 +222,7 @@ def validate_evidence(
     task_id: str,
     revision: str | None,
     role: str | None = None,
+    sibling_passed: frozenset[str] | set[str] = frozenset(),
 ) -> str:
     """Empty string when *evidence* closes this pane's part of *plan*.
 
@@ -232,6 +233,8 @@ def validate_evidence(
     ``pending``; it stays owed on the plan (`outstanding_checks`). A shard
     (``backend#2``) shares its role's checks with its siblings, so its own
     may be ``pending`` with a ``limitation`` saying who covers them.
+    *sibling_passed* (#1082): the same holds for a base pane (``backend``)
+    for checks a sibling pane already passed on this plan.
     """
     if evidence is None:
         return "impact evidence missing; pass --impact-evidence-file"
@@ -312,7 +315,7 @@ def validate_evidence(
             continue  # another owner's check, still owed on the plan
         status = result.get("status")
         if status != "pass":
-            deferrable = check["id"] not in owned or is_shard
+            deferrable = check["id"] not in owned or is_shard or check["id"] in sibling_passed
             if check.get("required", True) and not deferrable:
                 return f"required impact check {check['id']} is not passed"
             if status != "pending" or not str(result.get("limitation", "")).strip():
@@ -497,15 +500,27 @@ def _repo_revision(root: str) -> tuple[str | None, str]:
     """``git:<hash>`` of one work tree (#833 format, unchanged by #1070), or
     ``None`` and why it could not be read (#1071)."""
     try:
-        head = subprocess.run(
-            ["git", "-C", root, "rev-parse", "HEAD"],
-            capture_output=True,
-            check=True,
-            timeout=5,
-            creationflags=SUBPROCESS_NO_WINDOW,
-        ).stdout.strip()
+        # #1087: a repo with no commit yet (fresh `git init`) has no HEAD to
+        # diff against. It is still a readable tree: hash its staged and
+        # untracked files instead of failing the whole revision.
+        unborn = _git(["-C", root, "rev-parse", "--verify", "-q", "HEAD"]).returncode != 0 and (
+            _git(["-C", root, "symbolic-ref", "-q", "HEAD"]).returncode == 0
+        )
+        head = (
+            b"<no-commit>"
+            if unborn
+            else subprocess.run(
+                ["git", "-C", root, "rev-parse", "HEAD"],
+                capture_output=True,
+                check=True,
+                timeout=5,
+                creationflags=SUBPROCESS_NO_WINDOW,
+            ).stdout.strip()
+        )
         changed = subprocess.run(
-            ["git", "-C", root, "diff", "--name-only", "-z", "HEAD"],
+            ["git", "-C", root, "ls-files", "-z"]
+            if unborn
+            else ["git", "-C", root, "diff", "--name-only", "-z", "HEAD"],
             capture_output=True,
             check=True,
             timeout=5,

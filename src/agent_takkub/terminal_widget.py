@@ -287,11 +287,24 @@ _OSC_COLOR_QUERY_TAIL = 7
 _OSC_COLOR_REPLY = re.compile(r"\x1b\]1[01];rgb:[0-9a-fA-F/]+(?:\x07|\x1b\\)")
 _TERM_THEME_RGB = {
     "10": "e6e6/e6e6/e6e6",  # foreground e6e6e6 (terminal.html theme.foreground)
-    "11": "0e0e/0e0e/1010",  # background 0e0e10 (terminal.html theme.background)
+    "11": "0a0a/0a0a/0c0c",  # background 0A0A0C (terminal.html theme.background)
 }
 
 
-def _osc_color_replies(text: str, tail: str) -> tuple[str, str]:
+_TERM_THEME_RGB_LIGHT = {"10": "1818/1818/1b1b", "11": "fafa/fafa/fbfb"}
+
+
+def _term_url() -> QUrl:
+    """terminal.html with the current variant (survives renderer reloads)."""
+    from . import cockpit_theme
+
+    url = QUrl(_INDEX_URL)
+    if cockpit_theme.terminal_is_light():
+        url.setFragment("light")
+    return url
+
+
+def _osc_color_replies(text: str, tail: str, light: bool = False) -> tuple[str, str]:
     """Answer OSC 10/11 color queries found in a PTY output chunk.
 
     ``tail`` is the sub-8-char overlap carried from the previous chunk so a
@@ -305,7 +318,9 @@ def _osc_color_replies(text: str, tail: str) -> tuple[str, str]:
     for m in _OSC_COLOR_QUERY.finditer(buf):
         if m.end() <= len(tail):
             continue  # fully inside the carried overlap → answered already
-        replies.append(f"\x1b]{m.group(1)};rgb:{_TERM_THEME_RGB[m.group(1)]}{m.group(2)}")
+        replies.append(
+            f"\x1b]{m.group(1)};rgb:{(_TERM_THEME_RGB_LIGHT if light else _TERM_THEME_RGB)[m.group(1)]}{m.group(2)}"
+        )
     return "".join(replies), buf[len(buf) - min(len(buf), _OSC_COLOR_QUERY_TAIL) :]
 
 
@@ -462,6 +477,7 @@ class TerminalWidget(QWidget):
     resized = pyqtSignal(int, int)
     fontSizeChanged = pyqtSignal(int)
     openInEditorRequested = pyqtSignal(str)  # absolute path — #365 phase 2 "Open in Takkub"
+    _default_pt: int | None = None  # web chrome sets it; None = classic size
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -493,6 +509,7 @@ class TerminalWidget(QWidget):
         self._pending_writes: list[str] = []
         self._page_ready = False
         self._font_px: int | None = None
+        self._default_pt: int | None = None
 
         # Input lock: when True, every USER-originated input (keystrokes, image
         # paste, file drop) is dropped before it reaches the PTY. The
@@ -601,7 +618,7 @@ class TerminalWidget(QWidget):
         self._view.installEventFilter(self)
         self._view.setAcceptDrops(True)
 
-        self._view.load(_INDEX_URL)
+        self._view.load(_term_url())
 
     def focusInEvent(self, event) -> None:
         super().focusInEvent(event)
@@ -641,7 +658,11 @@ class TerminalWidget(QWidget):
         # gate, so a program that asks during its very first paint gets the
         # reply while its parser is still listening. Gated per provider:
         # codex types ANY reply into its composer (see module comment).
-        replies, self._osc_query_tail = _osc_color_replies(text, self._osc_query_tail)
+        from . import cockpit_theme
+
+        replies, self._osc_query_tail = _osc_color_replies(
+            text, self._osc_query_tail, cockpit_theme.terminal_is_light()
+        )
         if replies and self._osc_reply_enabled:
             self.inputBytes.emit(replies.encode("utf-8"))
         if not self._page_ready:
@@ -771,10 +792,25 @@ class TerminalWidget(QWidget):
         except Exception:
             pass
 
+    def set_default_font_pt(self, pt: int) -> None:
+        """What Ctrl/Cmd+0 resets to (web chrome starts at a smaller size)."""
+        self._default_pt = int(pt)
+        if self._font_px is None:
+            # not a user choice: show it without saving it (no fontSizeChanged)
+            self._font_px = self._pt_to_px(self._default_pt)
+        if getattr(self, "_page_ready", False):
+            self._view.page().runJavaScript(f"termSetDefaultPt({self._default_pt});")
+            self._view.page().runJavaScript(f"termSetFontSize({self._font_px});")
+
+    def _pt_to_px(self, size: int) -> int:
+        # the default size rounds like the page's own pt->px (9pt = 12px, the
+        # mockup's text); every other size keeps the long-standing truncation
+        return round(size * 1.333) if size == self._default_pt else int(size * 1.333)
+
     def set_font_point_size(self, size: int) -> None:
         size = max(8, min(24, int(size)))
         # xterm.js wants pixel size; rough conversion: pt * 1.333 ≈ px
-        px = int(size * 1.333)
+        px = self._pt_to_px(size)
         self._font_px = px
         if getattr(self, "_page_ready", False):
             self._view.page().runJavaScript(f"termSetFontSize({px});")
@@ -829,11 +865,25 @@ class TerminalWidget(QWidget):
         self._input_locked = bool(locked)
         if self._page_ready:
             try:
+                web = "true" if getattr(self, "_web_ui", False) else "false"
                 self._view.page().runJavaScript(
+                    f"document.body.classList.toggle('web-ui',{web});"
                     f"termSetLocked({'true' if self._input_locked else 'false'});"
                 )
             except Exception:
                 pass
+
+    def apply_term_theme(self) -> None:
+        """Live theme switch; a page still loading picks it up from `_term_url`."""
+        from . import cockpit_theme
+
+        light = "true" if cockpit_theme.terminal_is_light() else "false"
+        self._view.page().runJavaScript(f"window.setTermTheme && window.setTermTheme({light})")
+
+    def set_web_ui(self, on: bool) -> None:
+        """Web chrome shows the lock state in its own header: no amber top cue."""
+        self._web_ui = bool(on)
+        self.set_input_locked(self._input_locked)
 
     def is_input_locked(self) -> bool:
         return self._input_locked
@@ -900,6 +950,8 @@ class TerminalWidget(QWidget):
         # doesn't fire a redundant _view.load() later.
         if self._reattach_timer.isActive():
             self._reattach_timer.stop()
+        if self._default_pt is not None:
+            self._view.page().runJavaScript(f"termSetDefaultPt({self._default_pt});")
         if self._font_px is not None:
             self._view.page().runJavaScript(f"termSetFontSize({self._font_px});")
         # Re-assert the lock state now that JS can receive it — the initial
@@ -1107,7 +1159,7 @@ class TerminalWidget(QWidget):
         if self._page_ready:
             return  # a genuine reload landed between the timer firing and this slot running
         try:
-            self._view.load(_INDEX_URL)
+            self._view.load(_term_url())
         except Exception:
             pass
 

@@ -52,7 +52,6 @@ from .config import (
 from .headless_pane import HeadlessPane
 from .lead_context import (
     BIG_FILE_GUARD,
-    GRAFT_TOOL_CAVEATS,
     STALE_FILE_GUARD,
     _allowed_project_roots,
     _default_plugin_dirs,
@@ -69,6 +68,8 @@ from .orchestrator_text import (
     _resolve_pane_pretrust_root,
     _resolve_project_memory,
     _teammate_tier,
+    exit_error_line,
+    pane_output_tail,
 )
 from .pane_env import (
     apply_default_model,
@@ -292,6 +293,41 @@ def _pane_cli_bin_dir() -> str:
         _log_event("cli_shim_write_failed", bin_dir=str(bin_dir), error=str(exc))
         return str(CLI_BIN_DIR)
     return str(bin_dir)
+
+
+def _log_pane_exit_diagnostic(
+    engine, role_name: str, project: str, exit_code: int | None, provider: str, session
+) -> str:
+    """`pane_exit_diagnostic` event for an unexpected exit (#1083: the cause of
+    an exit 1 right after a queued handoff could not be reconstructed). Returns
+    the CLI's own error line, "" when there is none. Never raises."""
+    try:
+        key = _exit_key(project, role_name)
+        ps = getattr(engine, "_pane_state", {}).get(key)
+        tail = pane_output_tail(session)
+        error_line = exit_error_line(tail)
+        done_ts = getattr(engine, "_last_done_ts", {}).get(key)
+        assign_ts = getattr(ps, "assign_ts", None)
+        now = time.time()
+        _from_orch("_log_event")(
+            "pane_exit_diagnostic",
+            role=role_name,
+            project=project,
+            provider=provider,
+            exit_code=exit_code,
+            task_id=str(getattr(ps, "task_id", None) or "")[:8],
+            backlog_id=str(getattr(ps, "backlog_id", None) or "")[:8],
+            task_delivered=bool(getattr(ps, "task_delivered", False)),
+            resumed=bool(getattr(ps, "last_spawn_resumed", False)),
+            since_assign_s=int(now - assign_ts) if assign_ts else None,
+            since_done_s=int(now - done_ts) if done_ts else None,
+            error_line=error_line,
+            tail=tail,
+        )
+        return error_line
+    except Exception:
+        _log.exception("pane exit diagnostic failed")
+        return ""
 
 
 def _account_for_spawn(project_ns: str, provider: str) -> str | None:
@@ -1191,7 +1227,7 @@ class PaneState:
     # Distinct from the assign_base_sha=None cases above (git repo present
     # but HEAD unborn, or a status read failed) — those are transient/
     # per-repo-state, while "not a git repo" is a static fact about the
-    # project (real non-git projects.json dirs exist, see graft_autobuild.py
+    # project (real non-git projects.json dirs exist, seen
     # 2026-08-06). Lets done()'s digest fact table print one clean "non-git
     # project" line instead of the old nested "ตรวจไม่ได้ (ตรวจไม่ได้ ...)"
     # caveat repeating on every done() (#560).
@@ -3907,9 +3943,12 @@ class SpawnEngineMixin:
                     # Always trust the actual session cwd. Lead commonly
                     # launches at the registered root itself, where the
                     # old ancestor-only branch omitted trust_argv entirely.
+                    # #1092: one call — a second `-c projects=` would
+                    # replace the first.
+                    _trusted = [str(_cwd_resolved)]
                     if _root_resolved != _cwd_resolved:
-                        autonomy_argv.extend(spec.trust_argv(str(_root_resolved)))
-                    autonomy_argv.extend(spec.trust_argv(str(_cwd_resolved)))
+                        _trusted.insert(0, str(_root_resolved))
+                    autonomy_argv.extend(spec.trust_argv(*_trusted))
             except Exception:
                 pass
         # Default for providers with no model_flag (none currently in the
@@ -4465,23 +4504,6 @@ class SpawnEngineMixin:
                 # (including unrecognised/custom) role name.
                 if role_needs_stale_file_guard(base_role):
                     _appendix += STALE_FILE_GUARD
-                # Graft-usage caveats (token-reduction wave 4): only inject when
-                # this role's LIVE MCP policy actually grants graft — was
-                # previously baked statically into 7 role .md files regardless
-                # of policy, so an override (e.g. pane-tools.json swapping a
-                # role from graft to a different MCP) left stale guidance about
-                # a tool the pane no longer has. See lead_context.GRAFT_TOOL_CAVEATS.
-                try:
-                    from .shared_dev_tools import role_mcp_allowlist
-
-                    _granted = role_mcp_allowlist(base_role) or frozenset()
-                    if "graft" in _granted:
-                        _appendix += GRAFT_TOOL_CAVEATS
-                except Exception:
-                    _log.exception(
-                        "could not resolve graft MCP policy for %s; omitting graft guard",
-                        base_role,
-                    )
                 # Permission-gate awareness (#243): surface this project's
                 # `.claude/settings.json` permissions.ask rules + gate-free
                 # alternatives so the pane reports FAILED instead of typing a
@@ -5271,7 +5293,18 @@ class SpawnEngineMixin:
             _ps_cx.codex_spawn_ts = None
         time_to_exit = (time.time() - spawn_ts) if spawn_ts is not None else None
 
-        if time_to_exit is not None and time_to_exit <= CODEX_EARLY_CRASH_WINDOW_SEC:
+        # Our own kill (close / shutdown), or a clean exit after this session
+        # already reported done, is not a crash.
+        done_ts = (vars(self).get("_last_done_ts") or {}).get(ekey)
+        intentional = getattr(session, "terminate_requested", None) is True or (
+            exit_code == 0 and done_ts is not None and done_ts >= (spawn_ts or 0)
+        )
+
+        if (
+            not intentional
+            and time_to_exit is not None
+            and time_to_exit <= CODEX_EARLY_CRASH_WINDOW_SEC
+        ):
             self._write_codex_crash_dump(
                 role_name=role_name,
                 project=project,
@@ -5518,6 +5551,8 @@ class SpawnEngineMixin:
             return
 
         self._write_pane_exit_snapshot(role_name, project, session)
+        # #1083/#1092: record what the dead CLI printed and what it was doing.
+        error_line = _log_pane_exit_diagnostic(self, role_name, project, exit_code, _prov, session)
         # A Lead replacement created by a quota reroute must never disappear
         # into the ordinary crash-respawn path. Try another provider now; if
         # none is usable, the original provider's reset timer owns recovery.
@@ -5532,7 +5567,10 @@ class SpawnEngineMixin:
         if role_name == LEAD.name:
             self.leadUnavailable.emit(project, f"Lead exited unexpectedly (code {exit_code})")
             self.statusChanged.emit()
-        self._warn_lead_pane_exited(role_name, project, exit_code)
+        if error_line:
+            self._warn_lead_pane_exited(role_name, project, exit_code, error_line=error_line)
+        else:
+            self._warn_lead_pane_exited(role_name, project, exit_code)
 
         key = f"{project}::{role_name}"
         ps = self._ps(key)
@@ -5548,7 +5586,10 @@ class SpawnEngineMixin:
             )
             # Bug-3 fix: notify Lead so the operator knows the pane gave up and
             # auto-chain doesn't deadlock waiting for a done event that never comes.
-            self._warn_lead_respawn_capped(role_name, project)
+            if error_line:
+                self._warn_lead_respawn_capped(role_name, project, error_line=error_line)
+            else:
+                self._warn_lead_respawn_capped(role_name, project)
             _had_ac_cap = ps.auto_chain
             ps.auto_chain = False
             ps.last_assigned_task = None

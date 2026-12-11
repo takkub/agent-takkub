@@ -149,7 +149,7 @@ class TestOpenCloseProjectTab:
         self, window: HeadlessWindow, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Review B7: the detached teardown thread dies with app.quit() —
-        shutdown must tear every session down inline (wait=True) first."""
+        shutdown must terminate every session, then wait for all of them."""
         monkeypatch.setattr(window.orch, "spawn", MagicMock(return_value=(True, "ok")))
         window._open_project_tab("proj")
         session = MagicMock()
@@ -157,7 +157,7 @@ class TestOpenCloseProjectTab:
 
         window.shutdown()
 
-        session.terminate.assert_any_call(wait=True)
+        session.terminate.assert_any_call()
 
     def test_close_project_tab_unknown_project(self, window: HeadlessWindow) -> None:
         ok, msg = window._close_project_tab("never-opened")

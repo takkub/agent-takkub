@@ -126,3 +126,25 @@ def test_ccc_cleanup_is_exact_name_and_parks_index_and_cursor_entry(home, tmp_pa
     assert (b / "cocoindex-db" / "proj").is_dir()
     assert (b / "external" / ".cocoindex_code").is_dir()
     assert removed_integrations.cleanup_integration("ccc") == 0  # idempotent
+
+
+def test_graft_cleanup_drops_the_mcp_entry_and_role_grants_but_keeps_its_data(home):
+    """2.3.0: graft removed. Its MCP entry and any role grant go; a name that
+    only contains the word stays; the graph stores are not touched here —
+    `takkub prune` reclaims them."""
+    (home / "runtime" / "shared-mcp.json").write_text(
+        json.dumps({"mcpServers": {"graft": {"args": ["x"]}, "graft2": {}, "playwright": {}}}),
+        encoding="utf-8",
+    )
+    perms = home / "capabilities" / "mcp" / "permissions.json"
+    perms.write_text(
+        json.dumps({"version": 2, "roles": {"backend": {"mcps": ["graft", "mine"]}}}),
+        encoding="utf-8",
+    )
+    (home / "graft-graphs" / "k").mkdir(parents=True)
+
+    assert removed_integrations.cleanup_integration("graft") == 2
+    assert set(_read(home, "runtime/shared-mcp.json")["mcpServers"]) == {"graft2", "playwright"}
+    assert _read(home, "capabilities/mcp/permissions.json")["roles"]["backend"]["mcps"] == ["mine"]
+    assert (home / "graft-graphs" / "k").is_dir()
+    assert removed_integrations.cleanup_integration("graft") == 0

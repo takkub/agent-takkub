@@ -466,7 +466,7 @@ class _ProjectRow(QWidget):
     def set_explorer_height(self, h: int) -> None:
         """Pin the embedded tree to `h` px (floored at _EXPLORER_MIN_H). The
         row's sizeHint follows, so the caller must re-sync the list item."""
-        if self._explorer is None:
+        if self._explorer is None or self.explorer_detached():
             return
         h = max(_EXPLORER_MIN_H, int(h))
         if self._explorer.minimumHeight() != h or self._explorer.maximumHeight() != h:
@@ -502,8 +502,26 @@ class _ProjectRow(QWidget):
         self._chevron.setVisible(show_chevron)
         show_tree = show_chevron and self._expanded
         self._explorer_container.setVisible(show_tree)
-        if self._explorer is not None:
+        if self._explorer is not None and not self.explorer_detached():
             self._explorer.setVisible(show_tree)
+
+    def explorer_detached(self) -> bool:
+        """True while the web chrome (web_chrome.py) has taken the tree into its
+        own Files panel — this row then leaves the widget alone."""
+        return (
+            self._explorer is not None and self._explorer.parent() is not self._explorer_container
+        )
+
+    def reclaim_explorer(self) -> None:
+        """Put the tree back into this row (web chrome fallback)."""
+        ex = self._explorer
+        if ex is None or not self.explorer_detached():
+            return
+        ex.clearMask()
+        ex.setParent(self._explorer_container)
+        ex.setFixedHeight(_EXPLORER_MIN_H)
+        self._explorer_container.layout().addWidget(ex)
+        self._update_explorer_visibility()
 
 
 class ProjectNav(QWidget):
@@ -678,6 +696,7 @@ class ProjectNav(QWidget):
         # it and a fixed 212px is too narrow to browse comfortably. Handle
         # styling comes from MainWindow's app-wide `QSplitter::handle` QSS.
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self._splitter = splitter
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(sidebar)
         splitter.addWidget(self._stack)
@@ -816,6 +835,19 @@ class ProjectNav(QWidget):
     # ------------------------------------------------------------------
     # sidebar collapse/expand (the ☰ "slide menu" toggle)
     # ------------------------------------------------------------------
+    def set_web_chrome(self, on: bool) -> None:
+        """Web chrome (web_chrome.py) draws the project rail itself: hide the
+        Qt sidebar and leave only the content stack."""
+        self._sidebar.setVisible(not on)
+        self._splitter.handle(1).setVisible(not on)
+
+    def reclaim_explorers(self) -> None:
+        for i in range(self._list.count()):
+            rw = self._row_widget(i)
+            if rw is not None:
+                rw.reclaim_explorer()
+        self._schedule_fit_explorer()
+
     def toggle_sidebar(self) -> bool:
         """Slide between the full list and the avatar rail. True if collapsed."""
         self.set_sidebar_collapsed(not self._collapsed)

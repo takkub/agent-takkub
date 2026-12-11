@@ -63,7 +63,7 @@ from pathlib import Path
 import yaml
 
 from ..config import RUNTIME_DIR
-from ..pty_session import _tree_kill
+from ..pty_session import TEARDOWN_WAIT_CAP_S, _tree_kill, run_teardown
 from .config import TunnelConfig
 
 _log = logging.getLogger(__name__)
@@ -681,7 +681,9 @@ class Tunnel:
         sidebar's tunnel dot can show the provider's own error text."""
         return "\n".join(self._last_output)
 
-    def stop(self) -> None:
+    def stop(self, wait: bool = False) -> None:
+        """Tear the tunnel down. The tree-kill runs off-thread (callers are on
+        the Qt main thread); app shutdown waits via ``wait_for_teardowns``."""
         proc = self._proc
         self._proc = None
         job = self._job
@@ -693,9 +695,16 @@ class Tunnel:
                 pass
         if proc is None:
             return
-        _tree_kill(proc.pid)
-        _clear_pid_file_if_matches(proc.pid)
-        try:
-            proc.wait(timeout=5)
-        except Exception:
-            pass
+        kill, clear_pid_file = _tree_kill, _clear_pid_file_if_matches
+
+        def _kill() -> None:
+            kill(proc.pid)
+            clear_pid_file(proc.pid)
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+
+        thread = run_teardown(_kill, "tunnel-teardown")
+        if wait and thread is not None:
+            thread.join(TEARDOWN_WAIT_CAP_S)

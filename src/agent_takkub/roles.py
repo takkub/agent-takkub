@@ -30,13 +30,13 @@ class Role:
 # pure leaf (no PyQt6 pulled into the CLI import path); equality with
 # ROLE_COLORS is guarded by tests/test_role_registry_sync.py so the two can
 # never silently drift. Update BOTH together.
-LEAD = Role("lead", "Lead", "#E3B341", column=0, row=0)
+LEAD = Role("lead", "Lead", "#A1A1AA", column=0, row=0)
 
 DEFAULT_TEAMMATES: tuple[Role, ...] = (
-    Role("frontend", "Frontend", "#34B7AC", column=1, row=0),
-    Role("backend", "Backend", "#4E86F7", column=1, row=1),
+    Role("frontend", "Frontend", "#2DD4BF", column=1, row=0),
+    Role("backend", "Backend", "#818CF8", column=1, row=1),
     Role("mobile", "Mobile", "#A472F0", column=1, row=2),
-    Role("devops", "DevOps", "#43B562", column=1, row=3),
+    Role("devops", "DevOps", "#FB923C", column=1, row=3),
     # Gemini is a non-claude pane: orchestrator launches the `gemini`
     # binary directly (interactive TUI) and skips all claude flags +
     # ECC mutes. Sits at col=2 row=0 (the slot designer used to occupy
@@ -48,7 +48,7 @@ DEFAULT_TEAMMATES: tuple[Role, ...] = (
     # from claude-backed (cyan) and codex (teal) roles.
     Role("gemini", "Gemini", "#4285f4", column=2, row=0),
     Role("qa", "QA", "#E39A3C", column=2, row=1),
-    Role("reviewer", "Reviewer", "#F26D6D", column=2, row=2),
+    Role("reviewer", "Reviewer", "#F472B6", column=2, row=2),
     # Codex is a non-claude pane: orchestrator launches the `codex`
     # binary directly (interactive TUI) and skips all claude flags +
     # ECC mutes. Sits in column 1 (dev specialists) below devops

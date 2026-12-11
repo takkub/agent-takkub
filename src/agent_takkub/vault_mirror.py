@@ -1,25 +1,22 @@
-"""Vault mirror — Obsidian write-side helpers for `takkub done` events.
+"""Session-note helpers for `takkub done` events (local files only).
 
-Handles three concerns:
-1. Vault discovery (`_resolve_vault_dir`) — locate the Obsidian vault via
-   `$TAKKUB_VAULT_DIR` (or the built-in default path) and verify it has the
-   `01-Projects/` layout before writing into it.
-2. Junk filters (`_is_junk_note`, `_is_junk_project`) — drop "ok"/"wip"
-   style stubs and test/scratch project namespaces so Obsidian's graph
-   stays signal-dense.
-3. Decision-note rendering (`_render_decision_note`) — produce the
-   single markdown body shared by both the local session log and the
-   vault mirror so the two copies don't drift.
+1. Junk filters (`_is_junk_note`, `_is_junk_project`) — drop "ok"/"wip"
+   stubs and test/scratch project namespaces.
+2. Decision-note rendering (`_render_decision_note`) — the markdown body of
+   a session log under ``runtime/sessions/``.
+3. Local knowledge base (`distill_to_knowledge_base`, #168) — durable facts
+   appended to ``runtime/knowledge/<project>.md``.
 
-Extracted from orchestrator.py to keep that file focused on pane
-lifecycle. orchestrator.py re-exports the names for backwards-compat
-with existing test imports and external scripts.
+The module name is historical: it also mirrored these notes into an Obsidian
+vault until 2.3.0. That mirror looked for the vault at a path that did not
+exist and had written nothing since 2026-08-18, so it was removed
+(`docs/audit/2026-12-09-ma-stalls-and-unused-audit.md`). Nothing here reads
+or writes a vault any more; an existing vault folder is left untouched.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import pathlib
@@ -28,9 +25,8 @@ import tempfile
 import time
 from datetime import datetime
 
-from . import obsidian_dedup
 from .config import REPO_ROOT
-from .obsidian_metadata import TRUST_AUTO, TRUST_DISTILLED, NoteMetadata
+from .obsidian_metadata import TRUST_AUTO, NoteMetadata
 from .project_identity import resolve_project_id
 
 _distill_log = logging.getLogger(__name__)
@@ -46,31 +42,6 @@ def _safe_project_id(project: str) -> str:
         return resolve_project_id(project)
     except ValueError:
         return project
-
-
-# Where to look for the Obsidian vault that mirrors cockpit decision
-# logs. Resolution order:
-#   1. $TAKKUB_VAULT_DIR  — explicit override, wins over everything
-#   2. the built-in `_DEFAULT_VAULT` fallback path (override via the env var)
-# We require an existing `01-Projects/` folder inside the candidate before
-# treating it as a vault: a stray empty dir at the default path mustn't
-# silently absorb session logs. Returns None when nothing matches, which
-# tells callers to skip the mirror without raising.
-_VAULT_ENV = "TAKKUB_VAULT_DIR"
-_DEFAULT_VAULT = pathlib.Path.home() / "second-brain"
-
-
-def _resolve_vault_dir() -> pathlib.Path | None:
-    """Return the configured Obsidian vault root, or None if missing."""
-    candidates: list[pathlib.Path] = []
-    override = os.environ.get(_VAULT_ENV, "").strip()
-    if override:
-        candidates.append(pathlib.Path(override))
-    candidates.append(_DEFAULT_VAULT)
-    for cand in candidates:
-        if (cand / "01-Projects").is_dir():
-            return cand
-    return None
 
 
 # Sessions whose `note` matches one of these (case-insensitive, after
@@ -265,144 +236,6 @@ def _is_dedup_note(project: str, role: str, note: str) -> bool:
     return last is not None and now - last < _DEDUP_WINDOW_S
 
 
-# ---------------------------------------------------------------------------
-# Retention / prune
-# ---------------------------------------------------------------------------
-
-# session logs older than this (seconds) are eligible for deletion
-_SESSION_MAX_AGE_S = 14 * 86400
-# keep at most this many session logs per project regardless of age
-_SESSION_KEEP_LAST = 5
-# brief files older than this (seconds) are deleted
-_BRIEF_MAX_AGE_S = 30 * 86400
-
-
-def prune_vault_logs(vault: pathlib.Path) -> tuple[int, int]:
-    """Delete stale log files from ``99-Logs/`` inside *vault*.
-
-    *session logs* (``99-Logs/sessions/<project>/``): keep last
-    ``_SESSION_KEEP_LAST`` per project; delete any file older than
-    ``_SESSION_MAX_AGE_S`` days.
-
-    *briefs* (``99-Logs/briefs/``): delete files older than
-    ``_BRIEF_MAX_AGE_S`` days.
-
-    Returns ``(sessions_deleted, briefs_deleted)``. All IO errors are
-    swallowed so a filesystem hiccup never bubbles up to the caller.
-    """
-    now = time.time()
-    sessions_deleted = 0
-    briefs_deleted = 0
-
-    sessions_root = vault / "99-Logs" / "sessions"
-    if sessions_root.is_dir():
-        for proj_dir in sessions_root.iterdir():
-            if not proj_dir.is_dir():
-                continue
-            try:
-                files = sorted(
-                    proj_dir.glob("*.md"),
-                    key=lambda p: p.stat().st_mtime,
-                )
-            except OSError:
-                continue
-            kept: list[pathlib.Path] = []
-            age_cutoff = now - _SESSION_MAX_AGE_S
-            for f in files:
-                try:
-                    if f.stat().st_mtime < age_cutoff:
-                        f.unlink()
-                        sessions_deleted += 1
-                    else:
-                        kept.append(f)
-                except OSError:
-                    kept.append(f)
-            # enforce keep-last cap on remaining files (oldest first)
-            if len(kept) > _SESSION_KEEP_LAST:
-                for f in kept[: len(kept) - _SESSION_KEEP_LAST]:
-                    try:
-                        f.unlink()
-                        sessions_deleted += 1
-                    except OSError:
-                        pass
-
-    briefs_dir = vault / "99-Logs" / "briefs"
-    if briefs_dir.is_dir():
-        age_cutoff = now - _BRIEF_MAX_AGE_S
-        for f in briefs_dir.glob("*.md"):
-            try:
-                if f.stat().st_mtime < age_cutoff:
-                    f.unlink()
-                    briefs_deleted += 1
-            except OSError:
-                pass
-
-    return sessions_deleted, briefs_deleted
-
-
-# ---------------------------------------------------------------------------
-# Obsidian graph filter
-# ---------------------------------------------------------------------------
-
-# Filter expression added to graph.json so 99-Logs/ is excluded from the
-# Obsidian graph view, leaving only knowledge-tier notes visible.
-_GRAPH_FILTER = "-path:99-Logs"
-
-
-def write_obsidian_graph_filter(vault: pathlib.Path) -> bool:
-    """Write/update ``<vault>/.obsidian/graph.json`` to exclude ``99-Logs/``
-    from Obsidian's graph view.
-
-    Merges the ``search`` key with any existing config so user customisations
-    (colours, physics settings) are preserved. Returns True on success.
-    """
-    obsidian_dir = vault / ".obsidian"
-    graph_path = obsidian_dir / "graph.json"
-
-    try:
-        config = json.loads(graph_path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        config = {}
-    except (json.JSONDecodeError, OSError, UnicodeError) as exc:
-        _distill_log.warning("Skipping unreadable Obsidian graph config %s: %s", graph_path, exc)
-        return False
-    if not isinstance(config, dict):
-        _distill_log.warning("Skipping non-object Obsidian graph config %s", graph_path)
-        return False
-
-    existing_search = config.get("search", "")
-    if _GRAPH_FILTER not in existing_search:
-        merged = f"{existing_search} {_GRAPH_FILTER}".strip() if existing_search else _GRAPH_FILTER
-        config["search"] = merged
-
-    try:
-        obsidian_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=obsidian_dir,
-            prefix=f".{graph_path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as f:
-            tmp_path = pathlib.Path(f.name)
-            json.dump(config, f, indent=2, ensure_ascii=False)
-        os.replace(tmp_path, graph_path)
-        return True
-    except OSError as exc:
-        if "tmp_path" in locals():
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        _distill_log.warning("Could not update Obsidian graph config %s: %s", graph_path, exc)
-        return False
-
-
-# ---------------------------------------------------------------------------
-# Phase B — Distill layer
-# ---------------------------------------------------------------------------
-
 # Signals indicating a done-note carries durable knowledge (decision rationale,
 # bug root-cause, reusable pattern). At least one must appear (case-insensitive)
 # for the entry to be distilled into the curated project page.
@@ -437,66 +270,6 @@ _DURABLE_SIGNALS: tuple[str, ...] = (
     "issue",
 )
 
-# Signals that route a note to the bug-patterns MOC.
-_BUG_MOC_SIGNALS: frozenset[str] = frozenset(
-    {
-        "fix",
-        "bug",
-        "root cause",
-        "crash",
-        "ปัญหา",
-        "สาเหตุ",
-        "workaround",
-        "gotcha",
-    }
-)
-
-# Signals that route a note to the architecture-decisions MOC.
-_ARCH_MOC_SIGNALS: frozenset[str] = frozenset(
-    {
-        "decision",
-        "pattern",
-        "refactor",
-        "extract",
-        "migrate",
-        "migration",
-        "architecture",
-        "approach",
-        "เลือก",
-        "เหตุผล",
-        "ย้าย",
-        "แยก",
-        "split",
-        "restructure",
-    }
-)
-
-# (vault_rel_path, display_name, initial_markdown) per MOC category key.
-_MOC_TEMPLATES: dict[str, tuple[str, str, str]] = {
-    "bug": (
-        "02-Areas/bug-patterns.md",
-        "bug-patterns",
-        "# Bug Patterns\n\nCross-project bug patterns, root causes, and workarounds "
-        "distilled from cockpit session logs.\n",
-    ),
-    "arch": (
-        "02-Areas/architecture-decisions.md",
-        "architecture-decisions",
-        "# Architecture Decisions\n\nCross-project architecture decisions and design "
-        "patterns distilled from cockpit session logs.\n",
-    ),
-}
-
-# Header of the curated section inside 01-Projects/<project>.md.
-_CURATED_SECTION = "## Decisions & Learnings"
-
-# Intro blurb written once when the section is first created.
-_CURATED_INTRO = (
-    "Cross-session decisions, bug post-mortems, and reusable patterns distilled by "
-    "cockpit. See also [[02-Areas/bug-patterns|bug-patterns]] · "
-    "[[02-Areas/architecture-decisions|architecture-decisions]]."
-)
-
 
 def _is_durable_fact(note: str) -> bool:
     """Return True when the note likely carries durable knowledge worth distilling."""
@@ -504,146 +277,11 @@ def _is_durable_fact(note: str) -> bool:
     return any(sig in n for sig in _DURABLE_SIGNALS)
 
 
-def _moc_for_note(note: str) -> str | None:
-    """Return MOC category key ('bug' or 'arch') for *note*, or None."""
-    n = note.lower()
-    if any(s in n for s in _BUG_MOC_SIGNALS):
-        return "bug"
-    if any(s in n for s in _ARCH_MOC_SIGNALS):
-        return "arch"
-    return None
-
-
-# project_id shared by every MOC page — MOC content spans multiple
-# projects by design (bug-patterns/architecture-decisions are cross-
-# project indexes), so there is no single owning project_id to resolve.
-_MOC_PROJECT_ID = "_global"
-
-
-def _scaffold_moc(
-    vault: pathlib.Path, rel_path: str, content: str, *, now: datetime | None = None
-) -> None:
-    """Create a MOC stub at ``vault/rel_path`` if it does not yet exist,
-    with canonical frontmatter (#365 phase 8) prepended."""
-    moc = vault / rel_path
-    if moc.is_file():
-        return
-    meta = NoteMetadata.new(
-        project_id=_MOC_PROJECT_ID,
-        source="distill",
-        kind="moc",
-        trust=TRUST_DISTILLED,
-        text=content,
-        now=now,
-    )
-    fm = "---\n" + "".join(f"{line}\n" for line in meta.frontmatter_lines()) + "---\n\n"
-    try:
-        moc.parent.mkdir(parents=True, exist_ok=True)
-        moc.write_text(fm + content, encoding="utf-8")
-    except OSError:
-        pass
-
-
-def _ensure_project_page(
-    vault: pathlib.Path, project: str, *, now: datetime | None = None
-) -> pathlib.Path:
-    """Return path to ``01-Projects/<project>.md``, creating a minimal stub
-    (with canonical frontmatter — #365 phase 8) if absent. An existing page
-    is returned untouched, frontmatter or not — this never rewrites a
-    note already in the vault."""
-    page = vault / "01-Projects" / f"{project}.md"
-    if not page.is_file():
-        try:
-            body = f"# {project}\n\n{_CURATED_SECTION}\n\n{_CURATED_INTRO}\n"
-            meta = NoteMetadata.new(
-                project_id=_safe_project_id(project),
-                source="distill",
-                kind="project",
-                trust=TRUST_DISTILLED,
-                text=body,
-                now=now,
-            )
-            fm = "---\n" + "".join(f"{line}\n" for line in meta.frontmatter_lines()) + "---\n\n"
-            page.parent.mkdir(parents=True, exist_ok=True)
-            page.write_text(fm + body, encoding="utf-8")
-        except OSError:
-            pass
-    return page
-
-
-_UPDATED_AT_RE = re.compile(r"^updated_at: .*$", re.MULTILINE)
-
-
-def _touch_frontmatter_updated_at(text: str, now: datetime) -> str:
-    """Bump an existing ``updated_at:`` frontmatter line to *now*, inside
-    the leading ``---`` block only. A page with no frontmatter (pre-#365
-    phase 8, or hand-authored) is returned unchanged — this never adds a
-    frontmatter block to a note that doesn't already have one; that is
-    the opt-in backfill's job (`obsidian_backfill.py`), never automatic."""
-    if not text.startswith("---\n"):
-        return text
-    end = text.find("\n---", 4)
-    if end == -1:
-        return text
-    head, tail = text[: end + 4], text[end + 4 :]
-    head, n = _UPDATED_AT_RE.subn(f"updated_at: {now.isoformat(timespec='seconds')}", head)
-    return (head + tail) if n else text
-
-
-def _append_decision_entry(page: pathlib.Path, entry: str, *, now: datetime | None = None) -> bool:
-    """Append *entry* under ``## Decisions & Learnings`` in *page*.
-
-    Creates the section at EOF if the heading is absent. Skips the write
-    when *entry* already appears verbatim (idempotent) — returns ``False``
-    in that case, ``True`` when something new was actually written (the
-    signal callers use to decide whether to also record the fact into the
-    persistent dedup index, #365 phase 8). Raises OSError on filesystem
-    failure — callers must handle.
-    """
-    text = page.read_text(encoding="utf-8") if page.is_file() else ""
-    if entry in text:
-        return False  # idempotent — already written
-    if _CURATED_SECTION in text:
-        sec_start = text.index(_CURATED_SECTION)
-        sec_end = text.find("\n## ", sec_start + len(_CURATED_SECTION))
-        if sec_end == -1:
-            new_text = text.rstrip("\n") + "\n" + entry + "\n"
-        else:
-            new_text = text[:sec_end].rstrip("\n") + "\n" + entry + "\n" + text[sec_end:]
-    else:
-        new_text = text.rstrip("\n") + f"\n\n{_CURATED_SECTION}\n\n{_CURATED_INTRO}\n\n{entry}\n"
-    new_text = _touch_frontmatter_updated_at(new_text, now or datetime.now())
-    tmp_path: pathlib.Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=page.parent,
-            prefix=f".{page.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as f:
-            tmp_path = pathlib.Path(f.name)
-            f.write(new_text)
-        os.replace(tmp_path, page)
-    except OSError:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        raise
-    return True
-
-
 # ---------------------------------------------------------------------------
 # Local (non-vault) knowledge base — issue #168
 #
-# `distill_session_facts` above only fires when the user has an Obsidian
-# vault configured (`_resolve_vault_dir()` returns non-None), so most cockpit
-# installs never get any cross-session distillation at all. This sibling
-# writes the same durable-fact-filtered, scrubbed entry into a cockpit-owned
-# file under `runtime/knowledge/<project>.md` unconditionally — no vault,
+# Writes a durable-fact-filtered, scrubbed entry into a cockpit-owned
+# file under `runtime/knowledge/<project>.md` unconditionally —
 # no per-project setup, works for every provider (the call site is
 # orchestrator's `_save_decision_note`, already provider-neutral).
 #
@@ -728,7 +366,7 @@ def distill_to_knowledge_base(
     ``runtime/knowledge/<project>.md`` knowledge base.
 
     Reuses the same durable-fact filter and scrubbing as the vault mirror's
-    `distill_session_facts` so a note only lands here when it carries real
+    the done note so it only lands here when it carries real
     signal (fix/decision/pattern), never routine status chatter. Idempotent:
     an entry already present verbatim is a no-op, not a duplicate line.
 
@@ -781,69 +419,4 @@ def distill_to_knowledge_base(
         return True
     except Exception as exc:
         _distill_log.warning("knowledge_base_error project=%s role=%s: %r", project, role, exc)
-        return False
-
-
-def distill_session_facts(
-    project: str,
-    role: str,
-    note: str,
-    vault: pathlib.Path,
-    *,
-    now: datetime | None = None,
-) -> bool:
-    """Distill a durable takkub-done note into ``01-Projects/<project>.md``.
-
-    Filters out noise (commands, status) and only appends notes that carry
-    decision rationale, bug root-cause, or reusable patterns. Also scaffolds
-    MOC stubs in ``02-Areas/`` with wiki-links from the entry.
-
-    Best-effort: returns True on success, False when the note is not durable
-    or when an error occurs. Never raises — errors are logged via the
-    ``agent_takkub.vault_mirror`` logger.
-    """
-    try:
-        if not _is_durable_fact(note):
-            return False
-        if now is None:
-            now = datetime.now()
-        iso = now.isoformat(timespec="seconds")
-        scrubbed = _scrub_note(note)
-        if len(scrubbed) > 300:
-            scrubbed = scrubbed[:297] + "..."
-
-        cat = _moc_for_note(note)
-        moc_link = ""
-        if cat is not None:
-            moc_rel, moc_name, moc_content = _MOC_TEMPLATES[cat]
-            _scaffold_moc(vault, moc_rel, moc_content, now=now)
-            moc_link = f" → [[{moc_rel[:-3]}|{moc_name}]]"
-
-        entry = f"- `{iso}` **{role}** — {scrubbed}{moc_link}"
-        project_id = _safe_project_id(project)
-        meta = NoteMetadata.new(
-            project_id=project_id,
-            source="distill",
-            kind="fact",
-            trust=TRUST_DISTILLED,
-            text=entry,
-            now=now,
-        )
-        entry_with_id = f"{entry} <!-- kid:{meta.knowledge_id} -->"
-        page = _ensure_project_page(vault, project, now=now)
-        wrote = _append_decision_entry(page, entry_with_id, now=now)
-        if wrote:
-            obsidian_dedup.record_write(
-                meta.knowledge_id,
-                path=str(page),
-                project_id=project_id,
-                source=meta.source,
-                kind=meta.kind,
-                content_hash=meta.content_hash,
-                created_at=meta.created_at,
-                updated_at=meta.updated_at,
-            )
-        return True
-    except Exception as exc:
-        _distill_log.warning("distill_error project=%s role=%s: %r", project, role, exc)
         return False

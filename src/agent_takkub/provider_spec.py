@@ -85,25 +85,30 @@ def picker_question_on_screen(session, provider: str | None) -> bool:
     return any(all(marker.casefold() in folded for marker in group) for group in groups)
 
 
-def _codex_trust_argv(cwd: str) -> tuple[str, ...]:
-    """Codex session-scoped trust overrides for a resolved project cwd.
+def _codex_trust_argv(*cwds: str) -> tuple[str, ...]:
+    """One session-scoped `-c` override trusting every given project cwd.
 
-    Codex's dotted `-c` key syntax uses TOML quoted path segments. Skip paths
-    containing a single quote rather than emitting a malformed override.
+    #1092/#1090: codex splits a `-c` KEY on every '.', quoted or not, so the
+    path must live in the VALUE (an inline table, merged over config.toml's
+    [projects]). A second `-c projects=` replaces the first — pass all paths
+    in one call. Literal strings and the inner spaces are deliberate: the
+    argument gets quoted on Windows with no embedded '"', so '&' survives the
+    codex.cmd shim. Paths containing a single quote can't be a TOML literal
+    string and are skipped.
     """
-    try:
-        path = os.path.realpath(cwd)
-    except (OSError, TypeError, ValueError):
+    paths: dict[str, None] = {}
+    for cwd in cwds:
+        try:
+            path = os.path.realpath(cwd)
+        except (OSError, TypeError, ValueError):
+            continue
+        if "'" not in path:
+            paths[path] = None
+            paths[path.lower()] = None
+    if not paths:
         return ()
-    if "'" in path:
-        return ()
-    paths = [path]
-    lowered = path.lower()
-    if lowered != path:
-        paths.append(lowered)
-    return tuple(
-        arg for item in paths for arg in ("-c", f"projects.'{item}'.trust_level=\"trusted\"")
-    )
+    entries = ", ".join(f"'{path}' = {{ trust_level = 'trusted' }}" for path in paths)
+    return ("-c", f"projects={{ {entries} }}")
 
 
 @dataclass(frozen=True)
@@ -150,7 +155,7 @@ class ProviderSpec:
     # ─── 2. Spawn argv builder ───
     autonomy_flags: dict[str, list[str]] = field(default_factory=dict)
     extra_static_args: list[str] = field(default_factory=list)
-    trust_argv: Callable[[str], tuple[str, ...]] | None = None
+    trust_argv: Callable[..., tuple[str, ...]] | None = None
 
     # ─── 3. CLI argument mapping flags ───
     mcp_config_flag: str | None = None
@@ -1415,7 +1420,9 @@ gemini_spec = ProviderSpec(
     # project id when the resolver finds no existing match for this cwd.
     # No confirmed hard auth-FAILURE text observed yet (#248/#247 round 2) —
     # GENERIC_AUTH_ERROR_MARKERS is the only instant-fail signal.
-    auth_error_markers=(),
+    # #1083: agy's sign-in menu, as reported from a logged-out macOS pane
+    # (from the issue text, not from a captured transcript).
+    auth_error_markers=("use a google cloud project",),
     # CONFIRMED transient state (#247's exact report): agy can sit on
     # "Signing in..." indefinitely instead of completing the boot-time OAuth
     # check. Same text as ready_hard_blockers above (still not ready either
@@ -1738,9 +1745,10 @@ cursor_spec = ProviderSpec(
     prepend_bin_dir_to_path=False,
     auto_trust=False,
     early_exit_watch=False,
-    # ⚠ NOT yet verified — no Cursor TUI auth-failure screen has been
-    # observed (#103/#248/#247). GENERIC_AUTH_ERROR_MARKERS only.
-    auth_error_markers=(),
+    # #1086 (real screen, Cursor Agent v2026.11.22, 2026-12-06): a logged-out
+    # CLI sits on "Press any key to log in" + a browser URL forever. A
+    # failover that landed here did nothing for 10+ min.
+    auth_error_markers=("press any key to log in",),
     # TODO(#103/#301): Cursor's quota/rate-limit wording is unconfirmed — no
     # authenticated session hit a limit during calibration. Leave empty
     # (GENERIC_QUOTA_MARKERS only) rather than guess. Note cursor is also in

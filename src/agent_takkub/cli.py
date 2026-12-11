@@ -1607,15 +1607,6 @@ def cmd_disk(args: argparse.Namespace) -> dict:
         return {"ok": True, "msg": f"{_fmt_bytes(report['total_bytes'])} total"}
 
     _utf8_print(f"DATA_HOME: {report['data_home']}")
-    # L2 (2026-08-05 cross-OS audit): graft-graphs/ can live OUTSIDE
-    # DATA_HOME (a dev checkout falls back to Path.home()/".agent-takkub" —
-    # see graft_store.py's module docstring) while its bytes still count
-    # toward `total_bytes` below. Say so explicitly instead of letting the
-    # total look like it's all under DATA_HOME.
-    if report.get("graft_store_root_outside_data_home"):
-        _utf8_print(
-            f"  (note: graft-graphs/ counted above lives outside DATA_HOME, at {report['graft_store_root']})"
-        )
     _utf8_print(f"total: {_fmt_bytes(report['total_bytes'])}\n")
     for c in sorted(report["categories"], key=lambda c: -c["size_bytes"]):
         tag = {"safe": "safe  ", "review": "review", "never": "never "}[c["level"]]
@@ -4445,11 +4436,6 @@ def cmd_doctor(args: argparse.Namespace) -> dict:
         from .doctor import check_storage_layout_state
 
         findings += check_storage_layout_state()
-
-    if getattr(args, "obsidian", False):
-        from .doctor import check_obsidian
-
-        findings += check_obsidian()
 
     pane_role = getattr(args, "pane", None)
     if pane_role:

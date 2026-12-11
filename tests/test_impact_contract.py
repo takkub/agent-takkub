@@ -491,20 +491,27 @@ def test_unreadable_revision_says_why_1071(tmp_path: Path, monkeypatch) -> None:
     parent = tmp_path / "parent"
     if any((d / ".git").exists() for d in (tmp_path.resolve(), *tmp_path.resolve().parents)):
         pytest.skip("tmp dir sits inside a git tree on this machine")
-    for name in ("good", "unborn"):
+    for name in ("good", "broken"):
         (parent / name).mkdir(parents=True)
     _repo(parent / "good")
-    subprocess.run(["git", "init"], cwd=parent / "unborn", check=True, capture_output=True)
+    subprocess.run(["git", "init"], cwd=parent / "broken", check=True, capture_output=True)
+    head_file = parent / "broken" / ".git" / "HEAD"
+    good_head = head_file.read_text(encoding="utf-8")
+    head_file.write_text("not a ref", encoding="utf-8")
     rev, why = git_revision_detail(parent)
     assert rev is None and git_revision(parent) is None
-    assert "unborn" in why and "rev-parse HEAD" in why
+    assert "broken" in why and "rev-parse HEAD" in why
     assert git_revision_detail(tmp_path / "missing-dir") == (
         None,
         f"the task cwd is not an existing folder: {tmp_path / 'missing-dir'}",
     )
-    _repo(parent / "unborn")
+    # #1087: a repo with no commit yet is readable — it must not null the
+    # whole revision, and a file added to it still moves the hash.
+    head_file.write_text(good_head, encoding="utf-8")
     rev, why = git_revision_detail(parent)
     assert rev.startswith("repos:") and why == "" and rev == git_revision(parent)
+    (parent / "broken" / "new.txt").write_text("x", encoding="utf-8")
+    assert git_revision(parent) not in (None, rev)
 
     def _slow(*a, **k):
         raise subprocess.TimeoutExpired(a[0], 5)

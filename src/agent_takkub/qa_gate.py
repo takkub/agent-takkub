@@ -153,6 +153,7 @@ class StepResult:
     # renderer checks to still show it as WARN rather than a bare PASS.
     warn: bool = False
     failed_suites: list[str] = field(default_factory=list)
+    bail_off: bool = False  # #1093: project turns pnpm bail off
 
 
 @dataclass
@@ -1097,6 +1098,9 @@ def _run_step(name: str, cmd: list[str], env: dict, cwd: Path, log_dir: Path | N
 
     sampler = threading.Thread(target=_sample_loop, name=f"qa-gate-mem-{name}", daemon=True)
     sampler.start()
+    from .verify import strict_exit
+
+    cmd, env = strict_exit(cmd, env)  # #1093: pnpm bail=false exits 0 on failure
     try:
         proc = subprocess.run(
             cmd,
@@ -1150,7 +1154,13 @@ def _run_step(name: str, cmd: list[str], env: dict, cwd: Path, log_dir: Path | N
             f"NATIVE ABORT, not a test failure — see #349 (exit {proc.returncode}, "
             f"pytest never printed its own summary line): {detail}"
         )
-    if proc.returncode != 0:
+    from .verify import bail_disabled, failure_signature
+
+    bail_off = bail_disabled(Path(cwd))
+    signature = failure_signature(output) if bail_off and proc.returncode == 0 else None
+    if signature:
+        detail = f"FAIL despite exit 0 (bail:false): {signature} / {detail}"
+    if proc.returncode != 0 or signature:
         # A failed step must be diagnosable from THIS process's stdout alone —
         # on CI the on-runner log file is unreachable after the job dies
         # (proven on run 32335988102: three OSes said only "FAILED tests/..."
@@ -1176,7 +1186,7 @@ def _run_step(name: str, cmd: list[str], env: dict, cwd: Path, log_dir: Path | N
     # gate exists to structurally rule out).
     return StepResult(
         name,
-        proc.returncode == 0,
+        proc.returncode == 0 and not signature,
         False,
         elapsed,
         detail,
@@ -1184,6 +1194,7 @@ def _run_step(name: str, cmd: list[str], env: dict, cwd: Path, log_dir: Path | N
         log_path,
         memory_log_path,
         failed_suites=failed_suites,
+        bail_off=bail_off,
     )
 
 
@@ -1987,7 +1998,11 @@ def _non_python_gate(
 
         smoke = run_smoke_check(root, pkg, pm, env)
         if smoke is not None:
-            report.steps.append(StepResult("smoke", smoke.ok, smoke.skipped, 0.0, smoke.detail))
+            report.steps.append(
+                StepResult(
+                    "smoke", smoke.ok, smoke.skipped, 0.0, smoke.detail, bail_off=smoke.bail_off
+                )
+            )
     return report
 
 
@@ -2303,6 +2318,10 @@ def render_table(report: GateReport) -> str:
     gate_line = "GATE: " + ("PASS" if report.ok else "FAIL")
     if report.env_gap:
         gate_line += "  (env gap present — see #401, not a code/test failure)"
+    if any(s.bail_off for s in report.steps):
+        from .verify import BAIL_WARNING
+
+        gate_line += f"  ({BAIL_WARNING})"
     lines.append(gate_line)
     if report.report_path:
         lines.append(f"report: {report.report_path}")
@@ -2325,6 +2344,10 @@ def render_report_md(report: GateReport, head: str) -> str:
     result_heading = "PASS" if report.ok else "FAIL"
     if report.env_gap:
         result_heading += " (env gap present — see #401, not a code/test failure)"
+    if any(s.bail_off for s in report.steps):
+        from .verify import BAIL_WARNING
+
+        result_heading += f" ({BAIL_WARNING})"
     lines.append(f"## Result: {result_heading}")
     lines.append("")
     lines.append("| step | result | time | detail |")

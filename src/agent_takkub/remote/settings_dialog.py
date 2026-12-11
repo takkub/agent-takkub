@@ -50,6 +50,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
+    QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
@@ -490,6 +491,317 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         self._refresh_visibility()
         self._render_state(pairing_url=current.pairing_url() if is_live else "")
 
+    # ── HTML front (TAKKUB_WEB_DIALOGS) ───────────────────────────────
+    # This Qt dialog stays the *model*: it is built exactly as before (never
+    # shown while the web front is up), the page's values are written into its
+    # widgets and its own handlers (`_on_toggle`, `_on_browse_*`,
+    # `_on_logout_all_clicked`, `_on_stop_tunnel_clicked`, `_on_copy`) run, then
+    # the page is refreshed from the widgets. One copy of the logic; any failure
+    # to load the page shows this Qt dialog instead. Modeless like the original.
+    _web = None
+
+    def show(self) -> None:
+        if self._open_web():
+            return
+        super().show()
+
+    def raise_(self) -> None:
+        if self._web is not None:
+            self._web.raise_()
+        else:
+            super().raise_()
+
+    def activateWindow(self) -> None:
+        if self._web is not None:
+            self._web.activateWindow()
+        else:
+            super().activateWindow()
+
+    def _open_web(self) -> bool:
+        from .. import dialog_web
+
+        if self._web is not None:
+            return True
+        if not dialog_web.enabled():
+            return False
+        try:
+            schema, _vals = self._web_schema()
+            dlg = dialog_web.WebDialog(self.parentWidget(), schema, on_action=self._web_action)
+            dlg.finished.connect(lambda _c, d=dlg: self._web_closed(d))
+            self._web = dlg
+            dlg.open_nonblocking(self.parentWidget())
+        except Exception:
+            self._web = None
+            return False
+        return True
+
+    def _web_closed(self, dlg) -> None:
+        self._web = None
+        failed = bool(getattr(dlg, "failed", False))
+        dlg.deleteLater()
+        if failed:  # page could not load / renderer died: the Qt dialog it is
+            QDialog.show(self)
+        else:
+            self.accept()  # same as the Qt Close button (caller's finished handler)
+
+    def _web_values(self) -> dict:
+        return {
+            "provider": "ngrok" if self._provider_ngrok.isChecked() else "cloudflare",
+            "tunnel": "named" if self._tunnel_named.isChecked() else "quick",
+            "cred": self._cred_edit.text(),
+            "public_url": self._public_url_edit.text(),
+            "ngrok_token": self._ngrok_token_edit.text(),
+            "ngrok_url": "fixed" if self._ngrok_fixed.isChecked() else "random",
+            "ngrok_domain": self._ngrok_domain_edit.text(),
+            "ngrok_bin": self._ngrok_bin_edit.text(),
+            "access": "control" if self._access_control.isChecked() else "view",
+            "password": self._password_edit.text(),
+            "show_pw": False,
+            "idle": str(self._idle_expire_spin.value()),
+            "url_only": self._url_only_check.isChecked(),
+            "pairing_url": self._pairing_edit.text(),
+        }
+
+    def _web_schema(self) -> tuple[dict, dict]:
+        v = self._web_values()
+        live = self._is_live
+        cf = [["provider", "cloudflare"]]
+        named = [["provider", "cloudflare"], ["tunnel", "named"]]
+        ng = [["provider", "ngrok"]]
+        blocks: list[dict] = [
+            {"type": "text", "text": "Control this cockpit's Lead from your phone over a tunnel."},
+            {
+                "type": "segmented",
+                "id": "provider",
+                "label": "Provider",
+                "value": v["provider"],
+                "disabled": live,
+                "options": [["cloudflare", "Cloudflare"], ["ngrok", "ngrok"]],
+            },
+            {
+                "type": "segmented",
+                "id": "tunnel",
+                "label": "Cloudflare tunnel",
+                "value": v["tunnel"],
+                "disabled": live,
+                "when": cf,
+                "options": [
+                    ["named", "Named tunnel (I have a domain)"],
+                    ["quick", "Quick tunnel (no domain)"],
+                ],
+            },
+            {
+                "type": "field",
+                "id": "cred",
+                "label": "Credentials .json",
+                "value": v["cred"],
+                "placeholder": "required for named tunnel — credentials .json",
+                "readonly": True,
+                "mono": True,
+                "browse": "browse_cred",
+                "disabled": live,
+                "when": named,
+            },
+            {
+                "type": "field",
+                "id": "public_url",
+                "label": "Public URL",
+                "value": v["public_url"],
+                "placeholder": "https://your-tunnel-hostname.example.com",
+                "disabled": live,
+                "when": named,
+            },
+            {
+                "type": "text",
+                "text": _QUICK_TUNNEL_NOTE.replace("\n", " "),
+                "tone": "mute",
+                "when": [["provider", "cloudflare"], ["tunnel", "quick"]],
+            },
+            {
+                "type": "field",
+                "id": "ngrok_token",
+                "label": "ngrok authtoken",
+                "value": v["ngrok_token"],
+                "placeholder": "optional — blank if already set (`ngrok config add-authtoken`)",
+                "password": True,
+                "disabled": live,
+                "when": ng,
+            },
+            {
+                "type": "segmented",
+                "id": "ngrok_url",
+                "label": "ngrok URL",
+                "value": v["ngrok_url"],
+                "disabled": live,
+                "when": ng,
+                "options": [["random", "Random"], ["fixed", "Fixed"]],
+            },
+            {
+                "type": "field",
+                "id": "ngrok_domain",
+                "label": "ngrok domain",
+                "value": v["ngrok_domain"],
+                "placeholder": "e.g. takkub.ngrok-free.app",
+                "disabled": live,
+                "when": [["provider", "ngrok"], ["ngrok_url", "fixed"]],
+            },
+            {
+                "type": "field",
+                "id": "ngrok_bin",
+                "label": "ngrok executable",
+                "value": v["ngrok_bin"],
+                "placeholder": "blank = auto-detect (PATH or Browse…)",
+                "mono": True,
+                "browse": "browse_ngrok",
+                "disabled": live,
+                "when": ng,
+            },
+            {"type": "text", "text": _NGROK_NOTE.replace("\n", " "), "tone": "mute", "when": ng},
+            {
+                "type": "segmented",
+                "id": "access",
+                "label": "Access mode",
+                "value": v["access"],
+                "disabled": live,
+                "options": [
+                    ["view", "View (read-only, safe)"],
+                    ["control", "Control (Lead commands)"],
+                ],
+            },
+            {
+                "type": "text",
+                "text": _CONTROL_WARNING.replace("\n", " "),
+                "tone": "warn",
+                "when": [["access", "control"]],
+            },
+            {
+                "type": "field",
+                "id": "password",
+                "label": "Password",
+                "value": v["password"],
+                "placeholder": f"required, min {_MIN_PASSWORD_LENGTH} chars — asked again on every Enable",
+                "password": True,
+                "reveal": "show_pw",
+                "disabled": live,
+                "hint": "Only the hash is ever stored — never in the pairing URL/QR, so a leaked "
+                "link alone still can't get in without this password.",
+            },
+            {
+                "type": "check",
+                "id": "show_pw",
+                "label": "Show password",
+                "value": False,
+                "disabled": live,
+            },
+            {
+                "type": "field",
+                "id": "idle",
+                "label": "Idle auto-suspend after (min — 0 = never)",
+                "value": v["idle"],
+                "number": True,
+                "disabled": live,
+            },
+            {
+                "type": "check",
+                "id": "url_only",
+                "label": "URL-only access — plain link, no #token= (password still required)",
+                "value": v["url_only"],
+                "disabled": live,
+                "hint": "The phone just opens https://host/<secret>/ and goes straight to the "
+                "password prompt. Anyone holding the link + password can get in — keep the link "
+                "private. Off = the link carries a per-pairing token as well.",
+            },
+            {
+                "type": "text",
+                "tone": "mute",
+                "text": "Idle auto-suspend keeps this pairing link, so the phone can reconnect after "
+                "the next cockpit launch. Disable & revoke pairing permanently invalidates "
+                "the link; enabling again creates a new one that phones must re-scan.",
+            },
+        ]
+        actions = [
+            {
+                "id": "toggle",
+                "text": "Disable & revoke pairing" if live else "Enable",
+                "kind": "danger" if live else "primary",
+            },
+            {"id": "logout", "text": "Log out all devices", "kind": "ghost"},
+        ]
+        if live and self._on_stop_tunnel is not None:
+            actions.insert(1, {"id": "stop_tunnel", "text": "Stop tunnel only", "icon": "x"})
+        blocks.append({"type": "actions", "items": actions})
+        blocks.append(
+            {
+                "type": "text",
+                "tone": "mute",
+                "text": "Port (fixed): 9999 · Preset: lockout after 5 fails · tunnel auto-start.",
+            }
+        )
+        if v["pairing_url"]:
+            blocks.append({"type": "text", "text": _PAIRING_WARNING, "tone": "warn"})
+            blocks.append(
+                {
+                    "type": "field",
+                    "id": "pairing_url",
+                    "label": "Pairing URL",
+                    "value": v["pairing_url"],
+                    "readonly": True,
+                    "mono": True,
+                }
+            )
+            blocks.append(
+                {"type": "actions", "items": [{"id": "copy", "text": "Copy", "icon": "copy"}]}
+            )
+        schema = {
+            "title": "Remote Control",
+            "icon": "globe",
+            "width": 580,
+            "blocks": blocks,
+            "buttons": [{"id": "close", "text": "Close", "kind": "primary"}],
+            "default": "close",
+            "cancel": "close",
+        }
+        return schema, v
+
+    def _web_sync_to_model(self, v: dict) -> None:
+        """Page values -> the model widgets the original handlers read."""
+        (
+            self._provider_ngrok if v.get("provider") == "ngrok" else self._provider_cloudflare
+        ).setChecked(True)
+        (self._tunnel_quick if v.get("tunnel") == "quick" else self._tunnel_named).setChecked(True)
+        self._cred_edit.setText(str(v.get("cred", "")))
+        self._public_url_edit.setText(str(v.get("public_url", "")))
+        self._ngrok_token_edit.setText(str(v.get("ngrok_token", "")))
+        (self._ngrok_fixed if v.get("ngrok_url") == "fixed" else self._ngrok_random).setChecked(
+            True
+        )
+        self._ngrok_domain_edit.setText(str(v.get("ngrok_domain", "")))
+        self._ngrok_bin_edit.setText(str(v.get("ngrok_bin", "")))
+        (self._access_control if v.get("access") == "control" else self._access_view).setChecked(
+            True
+        )
+        self._password_edit.setText(str(v.get("password", "")))
+        try:
+            self._idle_expire_spin.setValue(int(str(v.get("idle", "")).strip()))
+        except ValueError:
+            pass  # a half-typed number keeps the spinbox's last value
+        self._url_only_check.setChecked(bool(v.get("url_only")))
+
+    def _web_action(self, dlg, name: str, args: dict) -> None:
+        self._web_sync_to_model(args.get("values") or {})
+        handler = {
+            "browse_cred": self._on_browse_credentials,
+            "browse_ngrok": self._on_browse_ngrok_bin,
+            "toggle": self._on_toggle,
+            "logout": self._on_logout_all_clicked,
+            "stop_tunnel": self._on_stop_tunnel_clicked,
+            "copy": self._on_copy,
+        }.get(name)
+        if handler is not None:
+            handler()
+        schema, vals = self._web_schema()
+        dlg.update_schema({"blocks": schema["blocks"], "values": vals})
+
     # ──────────────────────────────────────────────────────────────
     def _refresh_visibility(self, *_args) -> None:
         """Single source of truth for which rows are shown, driven by two
@@ -521,10 +833,10 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         self._stop_tunnel_btn.setEnabled(False)
         QMessageBox.information(
             self,
-            "Tunnel stopped",
-            "The tunnel subprocess was stopped. The remote server is still "
-            "running loopback-only — use Disable to turn off remote control "
-            "entirely, or re-open this dialog after Enable to start a new tunnel.",
+            "หยุด tunnel แล้ว",
+            "หยุด process ของ tunnel แล้ว remote server ยังทำงานเฉพาะ loopback — "
+            "กด Disable เพื่อปิด remote control ทั้งหมด "
+            "หรือเปิดหน้าต่างนี้ใหม่หลัง Enable เพื่อเริ่ม tunnel ใหม่",
         )
 
     def _render_state(self, *, pairing_url: str) -> None:
@@ -569,9 +881,8 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
             self._on_logout_all()
         QMessageBox.information(
             self,
-            "Logged out",
-            "Every device's session has been cleared — the next request from "
-            "any phone will need the password again.",
+            "ออกจากระบบแล้ว",
+            "ล้าง session ของทุกอุปกรณ์แล้ว — โทรศัพท์ทุกเครื่องต้องใส่รหัสผ่านใหม่",
         )
 
     def _on_password_show_toggled(self, checked: bool) -> None:
@@ -607,7 +918,7 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         if self._is_live:
             ok, msg, _pairing_url = self._on_apply(None, False)
             if not ok:
-                QMessageBox.critical(self, "Disable failed", msg or "Unknown error.")
+                QMessageBox.critical(self, "ปิดไม่สำเร็จ", msg or "ไม่ทราบสาเหตุ")
                 return
             # #260: keep the dialog's in-memory config consistent with the
             # persisted revocation performed by `_apply_remote_config`.
@@ -640,9 +951,8 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         if len(password) < _MIN_PASSWORD_LENGTH:
             QMessageBox.warning(
                 self,
-                "Password too short",
-                f"Set a password of at least {_MIN_PASSWORD_LENGTH} characters — it's the "
-                "last line of defense if the pairing URL leaks.",
+                "รหัสผ่านสั้นเกินไป",
+                f"ตั้งรหัสผ่านอย่างน้อย {_MIN_PASSWORD_LENGTH} ตัวอักษร — เป็นด่านสุดท้ายถ้า pairing URL หลุด",
             )
             return
 
@@ -668,7 +978,7 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         )
         ok, msg, pairing_url = self._on_apply(config, True)
         if not ok:
-            QMessageBox.critical(self, "Enable failed", msg or "Unknown error.")
+            QMessageBox.critical(self, "เปิดไม่สำเร็จ", msg or "ไม่ทราบสาเหตุ")
             return
         self._is_live = True
         self._render_state(pairing_url=pairing_url)
@@ -677,7 +987,7 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
             # hostname, failed reachability probe) — remote DID come up
             # (pairing_url is already showing), this is a heads-up, not a
             # reason to treat Enable as failed.
-            QMessageBox.warning(self, "Remote enabled — heads up", msg)
+            QMessageBox.warning(self, "เปิด remote แล้ว — มีข้อควรทราบ", msg)
 
     def _collect_cloudflare_fields(self) -> tuple[str, str, str, str, str, str, str] | None:
         """Validate + gather the Cloudflare-provider fields for `_on_toggle`.
@@ -690,14 +1000,14 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
 
         if is_named and not credentials_json:
             QMessageBox.warning(
-                self, "Missing credentials", "Pick a cloudflared credentials .json file first."
+                self, "ยังไม่มี credentials", "เลือกไฟล์ credentials .json ของ cloudflared ก่อน"
             )
             return None
         if is_named and not public_url:
             QMessageBox.warning(
                 self,
-                "Missing public URL",
-                "Please enter the tunnel's Public URL (e.g. https://your-domain.com).",
+                "ยังไม่มี Public URL",
+                "กรอก Public URL ของ tunnel (เช่น https://your-domain.com)",
             )
             return None
 
@@ -738,7 +1048,7 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         with a QTimer — never a QThread parented to this dialog (#688)."""
         import threading
 
-        from PyQt6.QtCore import QTimer
+        from PyQt6.QtCore import QLocale, QTimer
         from PyQt6.QtWidgets import QProgressDialog
 
         from . import cloudflared_install
@@ -752,6 +1062,15 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
 
         progress = QProgressDialog("Downloading cloudflared…", None, 0, 100, self)
         progress.setWindowTitle("cloudflared setup")
+        _fonts = (
+            cockpit_theme.ensure_fonts_loaded()
+        )  # a QProgressDialog is its own window: no inherited QSS
+        progress.setStyleSheet(
+            cockpit_theme.build_stylesheet(str(_fonts["sans"]), str(_fonts["mono"]))
+        )
+        progress.setObjectName("cockpitDialog")
+        progress.setLocale(QLocale.c())  # a Thai locale prints Thai digits
+        progress.setStyleSheet(progress.styleSheet() + cockpit_theme.progress_qss())
         progress.setMinimumDuration(0)
         progress.setValue(0)
         state: dict = {"done": False, "path": None, "error": None, "pct": 0}
@@ -788,11 +1107,11 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         if state["error"] or not state["path"]:
             QMessageBox.warning(
                 self,
-                "cloudflared not available",
-                "The Cloudflare tunnel needs the cloudflared binary and the cockpit could "
-                f"not download it ({state['error'] or 'unknown error'}). Install it "
+                "ไม่มี cloudflared",
+                "Cloudflare tunnel ต้องใช้ cloudflared และ cockpit ดาวน์โหลดไม่สำเร็จ "
+                f"({state['error'] or 'ไม่ทราบสาเหตุ'}) ติดตั้งเอง "
                 "(winget install Cloudflare.cloudflared / brew install cloudflared) "
-                "so it is on PATH, then try again.",
+                "ให้อยู่ใน PATH แล้วลองใหม่",
             )
             return None
         return str(state["path"])
@@ -806,9 +1125,8 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         if shutil.which("ngrok") is None and not ngrok_bin:
             QMessageBox.warning(
                 self,
-                "ngrok not found",
-                "Install ngrok and make sure it's on PATH, then try again "
-                "(or Browse to its executable above).",
+                "ไม่พบ ngrok",
+                "ติดตั้ง ngrok ให้อยู่ใน PATH แล้วลองใหม่ (หรือกด Browse เลือกไฟล์โปรแกรมด้านบน)",
             )
             return None
         url_mode = "fixed" if self._ngrok_fixed.isChecked() else "random"
@@ -816,15 +1134,15 @@ class RemoteSettingsDialog(cockpit_theme.CockpitDialog):
         if url_mode == "fixed" and not ngrok_domain:
             QMessageBox.warning(
                 self,
-                "Missing domain",
-                "Enter your reserved ngrok domain (e.g. takkub.ngrok-free.app).",
+                "ยังไม่มีโดเมน",
+                "กรอกโดเมน ngrok ที่จองไว้ (เช่น takkub.ngrok-free.app)",
             )
             return None
         authtoken = self._ngrok_token_edit.text().strip()
         if authtoken:
             ok_token, err = _run_ngrok_authtoken(authtoken)
             if not ok_token:
-                QMessageBox.critical(self, "ngrok authtoken failed", err or "Unknown error.")
+                QMessageBox.critical(self, "ตั้ง ngrok authtoken ไม่สำเร็จ", err or "ไม่ทราบสาเหตุ")
                 return None
         public_url = f"https://{ngrok_domain}" if url_mode == "fixed" else ""
         return "ngrok", "", public_url, "", url_mode, ngrok_domain, ngrok_bin

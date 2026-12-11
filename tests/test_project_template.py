@@ -48,7 +48,7 @@ def test_scaffold_is_provider_neutral_and_matches_preview(tmp_path: Path) -> Non
         "Next.js + Tailwind CSS + shadcn/ui",
         "NestJS",
         "PostgreSQL",
-        "IBM Plex Sans Thai",
+        "Inter",
     ):
         assert needle in agents
     # every row of the preview tree exists on disk

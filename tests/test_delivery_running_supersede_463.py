@@ -163,7 +163,6 @@ def orch(qapp, tmp_path, monkeypatch) -> Orchestrator:
     monkeypatch.setattr(orch_mod, "RUNTIME_DIR", tmp_path)
     monkeypatch.setattr(orch_mod, "EVENTS_LOG", tmp_path / "events.log")
     monkeypatch.setattr(orch_mod, "ensure_runtime", lambda: None)
-    monkeypatch.setattr(orch_mod, "_resolve_vault_dir", lambda: None)
     monkeypatch.setattr(orch_mod, "active_project", lambda: ("P", {}))
 
     with patch("agent_takkub.orchestrator.Orchestrator._load_pending_cc", lambda self: None):
@@ -176,7 +175,6 @@ def orch(qapp, tmp_path, monkeypatch) -> Orchestrator:
         o._recent_done = []
         o._pending_lead_cc = {}
         o._pending_done_notices = {}
-    monkeypatch.setattr(o, "_write_hot_md", MagicMock())
     return o
 
 

@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (
 from . import cockpit_theme
 from .config import RUNTIME_DIR
 
-_CLAUDE_CORAL = cockpit_theme.METER_CLAY
+_CLAUDE_CORAL = cockpit_theme.ACCENT_GOLD  # the one accent (ui.css --accent)
 
 
 def _seen_flag_path():
@@ -176,7 +176,7 @@ class TutorialOverlay(QWidget):
         self._body_lbl.setText(step.body)
         self._step_lbl.setText(f"{self._idx + 1} / {len(self._steps)}")
         last = self._idx == len(self._steps) - 1
-        self._next_btn.setText("เสร็จ ✓" if last else "ถัดไป →")
+        self._next_btn.setText("เสร็จ" if last else "ถัดไป →")
         self._reposition_callout()
         self.update()
 

@@ -72,7 +72,7 @@ class TestTeamPresetChipStyle:
         assert cockpit_theme.GOLD_CHIP_BORDER in css
 
     def test_chip_text_never_carries_a_tofu_prone_glyph(self) -> None:
-        """2026-07-24 design review #4: IBM Plex Sans/Mono ship neither the
+        """2026-07-24 design review #4: Inter/JetBrains Mono ship neither the
         dropdown triangle ("▾"/"▸") nor the bullet radio glyphs ("●"/"○") —
         every prior chip that used one had to be swapped for a painted
         `color_dot`/plain text. Guard the fix, not just the current text."""

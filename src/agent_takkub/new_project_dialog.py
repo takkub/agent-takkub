@@ -34,6 +34,76 @@ from PyQt6.QtWidgets import (
 from . import cockpit_theme as ct
 from . import project_template as pt
 
+# ── shared logic (Qt dialog and the web dialog call the same functions) ──
+_NAME_BAD = '/\\:*?"<>|'
+
+
+def chip_active(sel: dict, key: str, value: str, multi: bool) -> bool:
+    if multi:
+        return value in (sel.get(key) or [])
+    if value:
+        return sel.get(key) == value
+    return not sel.get(key)
+
+
+def pick_chip(sel: dict, key: str, value: str, multi: bool) -> dict:
+    """The selection after a chip click (mutates and returns ``sel``)."""
+    if multi:
+        cur = list(sel.get(key) or [])
+        sel[key] = [x for x in cur if x != value] if value in cur else [*cur, value]
+    elif value:
+        sel[key] = value
+    else:
+        sel.pop(key, None)
+    return sel
+
+
+def layer_used(layer: pt.Layer, sel: dict) -> bool:
+    return layer.multi or layer.required or bool(sel.get(layer.id))
+
+
+def tree_rows(name: str, sel: dict) -> list[tuple[str, str, str, bool]]:
+    """Folder preview as (branch prefix, label, comment, is_dir)."""
+    rows = pt.tree_entries(name or "project", sel)
+    out = []
+    for i, (label, comment, is_dir) in enumerate(rows):
+        indent = label.startswith("  ")
+        if i == 0:
+            prefix = ""
+        elif indent:
+            last_sub = i + 1 >= len(rows) or not rows[i + 1][0].startswith("  ")
+            prefix = "│  " + ("└─ " if last_sub else "├─ ")
+        else:
+            prefix = "└─ " if i == len(rows) - 1 else "├─ "
+        out.append((prefix, label.strip(), comment, is_dir))
+    return out
+
+
+def count_text(sel: dict) -> str:
+    parts, extras, tools = pt.summary_counts(sel)
+    return f"เลือกไว้ {parts} ส่วน · บริการเสริม {extras} · อื่นๆ {tools}"
+
+
+def validate_target(name: str, parent_text: str) -> tuple[str, str] | None:
+    """(title, message) of the first problem with name / parent folder, else None."""
+    name = name.strip()
+    if not name or name in (".", "..") or any(c in name for c in _NAME_BAD):
+        return "ชื่อโปรเจคไม่ถูกต้อง", 'ใส่ชื่อโปรเจคที่ไม่มีเครื่องหมาย / \\ : * ? " < > |'
+    if not parent_text.strip() or not Path(parent_text.strip()).is_dir():
+        return "โฟลเดอร์ไม่ถูกต้อง", 'โฟลเดอร์ "สร้างใน" ต้องมีอยู่จริง'
+    return None
+
+
+def non_empty_target(target: Path) -> bool:
+    return target.exists() and any(target.iterdir())
+
+
+def exists_prompt(target: Path) -> tuple[str, str]:
+    return (
+        "โฟลเดอร์มีอยู่แล้ว",
+        f"'{target}' มีไฟล์อยู่แล้ว ระบบจะเพิ่มเฉพาะไฟล์ที่ยังไม่มี ไม่ทับของเดิม ทำต่อไหม?",
+    )
+
 
 class FlowLayout(QLayout):
     """Left-to-right layout that wraps to the next row (chips)."""
@@ -400,13 +470,7 @@ class NewProjectDialog(ct.CockpitDialog):
 
     # ── state ──
     def _pick(self, key: str, value: str, multi: bool) -> None:
-        if multi:
-            cur = list(self.sel.get(key) or [])
-            self.sel[key] = [x for x in cur if x != value] if value in cur else [*cur, value]
-        elif value:
-            self.sel[key] = value
-        else:
-            self.sel.pop(key, None)
+        pick_chip(self.sel, key, value, multi)
         self._refresh()
 
     def _apply_preset(self, name: str) -> None:
@@ -415,18 +479,13 @@ class NewProjectDialog(ct.CockpitDialog):
 
     def _refresh(self) -> None:
         for key, value, multi, btn in self._chips:
-            if multi:
-                on = value in (self.sel.get(key) or [])
-            elif value:
-                on = self.sel.get(key) == value
-            else:
-                on = not self.sel.get(key)
+            on = chip_active(self.sel, key, value, multi)
             btn.setChecked(on)
             if btn in self._tag_labels:
                 self._paint_tag(btn, on)
         for layer in pt.LAYERS:
             card, subs = self._cards[layer.id]
-            used = layer.multi or layer.required or bool(self.sel.get(layer.id))
+            used = layer_used(layer, self.sel)
             if subs is not None:
                 subs.setVisible(used)
             if used:
@@ -440,19 +499,11 @@ class NewProjectDialog(ct.CockpitDialog):
     def _refresh_side(self) -> None:
         name = self.name_edit.text().strip() or "project"
         accent, muted = ct.GOLD_CHIP_TEXT, ct.TEXT_MUTED
-        rows = pt.tree_entries(name, self.sel)
         html = []
-        for i, (label, comment, is_dir) in enumerate(rows):
-            indent = label.startswith("  ")
-            text = html_escape(label.strip())  # the project name is typed by the user
+        for prefix, label, comment, is_dir in tree_rows(name, self.sel):
+            text = html_escape(label)  # the project name is typed by the user
             color = accent if is_dir else ct.TEXT_PRIMARY
-            if i == 0:
-                prefix = ""
-            elif indent:
-                last_sub = i + 1 >= len(rows) or not rows[i + 1][0].startswith("  ")
-                prefix = "│&nbsp;&nbsp;" + ("└─ " if last_sub else "├─ ")
-            else:
-                prefix = "└─ " if i == len(rows) - 1 else "├─ "
+            prefix = prefix.replace(" ", "&nbsp;")
             cmt = f'&nbsp;&nbsp;<span style="color:{muted}"># {comment}</span>' if comment else ""
             html.append(f'{prefix}<span style="color:{color}">{text}</span>{cmt}')
         self.tree_label.setText(
@@ -473,8 +524,7 @@ class NewProjectDialog(ct.CockpitDialog):
         self.rules_label.setText(
             f'<ul style="margin:0;margin-left:-22px;color:{ct.TEXT_SECONDARY};font-size:12px">{items}</ul>'
         )
-        parts, extras, tools = pt.summary_counts(self.sel)
-        self.count_label.setText(f"เลือกไว้ {parts} ส่วน · บริการเสริม {extras} · อื่นๆ {tools}")
+        self.count_label.setText(count_text(self.sel))
 
     # ── actions ──
     def _browse(self) -> None:
@@ -487,21 +537,13 @@ class NewProjectDialog(ct.CockpitDialog):
     def _accept(self) -> None:
         name = self.name_edit.text().strip()
         parent = Path(self.parent_edit.text().strip() or ".")
-        if not name or name in (".", "..") or any(c in name for c in '/\\:*?"<>|'):
-            QMessageBox.warning(
-                self, "ชื่อโปรเจคไม่ถูกต้อง", 'ใส่ชื่อโปรเจคที่ไม่มีเครื่องหมาย / \\ : * ? " < > |'
-            )
-            return
-        if not self.parent_edit.text().strip() or not parent.is_dir():
-            QMessageBox.warning(self, "โฟลเดอร์ไม่ถูกต้อง", 'โฟลเดอร์ "สร้างใน" ต้องมีอยู่จริง')
+        bad = validate_target(name, self.parent_edit.text())
+        if bad:
+            QMessageBox.warning(self, *bad)
             return
         target = parent / name
-        if target.exists() and any(target.iterdir()):
-            ans = QMessageBox.question(
-                self,
-                "โฟลเดอร์มีอยู่แล้ว",
-                f"'{target}' มีไฟล์อยู่แล้ว ระบบจะเพิ่มเฉพาะไฟล์ที่ยังไม่มี ไม่ทับของเดิม ทำต่อไหม?",
-            )
+        if non_empty_target(target):
+            ans = QMessageBox.question(self, *exists_prompt(target))
             if ans != QMessageBox.StandardButton.Yes:
                 return
         self._result = (name, target, dict(self.sel))
@@ -509,3 +551,198 @@ class NewProjectDialog(ct.CockpitDialog):
 
     def result_value(self) -> tuple[str, Path, dict] | None:
         return self._result
+
+
+# ── web (HTML) dialog — flag TAKKUB_WEB_DIALOGS; same logic as the Qt dialog ──
+def web_schema(
+    sel: dict, name: str, parent_text: str, *, error: str = ""
+) -> tuple[dict, dict[str, object]]:
+    """(schema patch, chip values) for the current selection. Pure — no Qt."""
+    blocks: list[dict] = [
+        {
+            "type": "field",
+            "id": "name",
+            "label": "ชื่อโปรเจค",
+            "placeholder": "เช่น evc-charging",
+            "live": True,
+            "value": name,
+        },
+        {
+            "type": "field",
+            "id": "parent",
+            "label": "สร้างใน",
+            "browse": "browse",
+            "value": parent_text,
+        },
+        {"type": "text", "text": "เริ่มจาก preset:", "muted": True},
+        {
+            "type": "actions",
+            "items": [{"id": f"preset:{n}", "text": n, "kind": "ghost"} for n in pt.PRESETS],
+        },
+    ]
+    if error:
+        blocks.insert(0, {"type": "text", "text": error, "tone": "err"})
+    values: dict[str, object] = {}
+
+    def chips_block(
+        cid: str, label: str, options: list[dict], multi: bool, **extra: object
+    ) -> dict:
+        values[cid] = list(sel.get(cid) or []) if multi else (sel.get(cid) or "")
+        return {
+            "type": "chips",
+            "id": cid,
+            "label": label,
+            "multi": multi,
+            "value": values[cid],
+            "options": options,
+            **extra,
+        }
+
+    for layer in pt.LAYERS:
+        opts: list[dict] = []
+        if not layer.multi and not layer.required:
+            opts.append({"id": "", "text": pt.NONE, "none": True})
+        opts += [{"id": n, "text": n, "desc": tag} for n, tag in layer.options]
+        blocks.append(
+            chips_block(
+                layer.id,
+                layer.title,
+                opts,
+                layer.multi,
+                dir=layer.dir,
+                hint=layer.hint,
+                dim=not layer_used(layer, sel),
+            )
+        )
+        if layer.subs and layer_used(layer, sel):
+            for sub in layer.subs:
+                sopts = []
+                for o in sub.options:
+                    item: dict = {"id": o, "text": o}
+                    if sub.swatch and o in pt.SWATCH:
+                        item["dot"] = pt.SWATCH[o]
+                    sopts.append(item)
+                blocks.append(chips_block(sub.id, sub.label, sopts, False))
+    tree = [
+        {"t": prefix + label, "c": comment, "k": "dir" if is_dir else ""}
+        for prefix, label, comment, is_dir in tree_rows(name.strip(), sel)
+    ]
+    blocks.append(
+        {"type": "tree", "title": "โครง folder ที่จะสร้าง", "lines": tree, "col": "r", "height": 300}
+    )
+    blocks.append(
+        {
+            "type": "tree",
+            "title": "docker-compose.yml จะมี service",
+            "lines": pt.compose_services(sel),
+            "empty": "— ไม่ได้ติ๊ก docker-compose —",
+            "col": "r",
+            "height": 120,
+        }
+    )
+    blocks.append(
+        {
+            "type": "tree",
+            "title": "AGENTS.md จะเขียนให้ว่า (claude, codex, agy, opencode, cursor อ่านทุกตัว)",
+            "lines": [f"• {x}" for x in pt.rules_lines(sel)],
+            "col": "r",
+            "height": 200,
+        }
+    )
+    return {"blocks": blocks, "foot": count_text(sel)}, values
+
+
+def _web_new_project(parent, default_parent: Path):
+    """-> ``(name, target, sel)`` | None (cancel). Raises when the web host fails."""
+    from . import dialog_web
+
+    sel = pt.default_selection()
+    state = {"name": "", "parent": str(default_parent)}
+    error = ""
+    while True:
+        patch, _vals = web_schema(sel, state["name"], state["parent"], error=error)
+        schema = {
+            "title": "โปรเจคใหม่ · เลือกว่าจะมีระบบอะไรบ้าง",
+            "width": 1060,
+            "buttons": [
+                {"id": "cancel", "text": "ยกเลิก", "kind": ""},
+                {"id": "create", "text": "สร้างโปรเจค", "kind": "primary"},
+            ],
+            "default": "create",
+            "cancel": "cancel",
+            **patch,
+        }
+
+        def sync(vals_in: dict) -> None:
+            for k in ("name", "parent"):
+                if isinstance(vals_in.get(k), str):
+                    state[k] = vals_in[k]
+
+        def on_action(dlg, act: str, args: dict) -> None:
+            nonlocal sel
+            sync(args.get("values") or {})
+            if act == "chip":
+                key = str(args.get("field"))
+                multi = isinstance(args.get("values", {}).get(key), list)
+                pick_chip(sel, key, str(args.get("value") or ""), multi)
+            elif act.startswith("preset:"):
+                sel = pt.preset(act[7:])
+            elif act == "browse":
+                from PyQt6.QtWidgets import QFileDialog
+
+                d = QFileDialog.getExistingDirectory(
+                    dlg, "เลือกโฟลเดอร์ที่จะสร้างโปรเจค", state["parent"]
+                )
+                if d:
+                    state["parent"] = d
+            elif act != "input":
+                return
+            p, v = web_schema(sel, state["name"], state["parent"])
+            for b in p["blocks"]:
+                if b.get("type") == "field":
+                    v[b["id"]] = state[b["id"]]
+            dlg.update_schema({**p, "values": v})
+
+        dlg = dialog_web.WebDialog(parent, schema, on_action=on_action)
+        bid, out = dlg.run(parent)
+        failed = dlg.failed
+        dlg.deleteLater()
+        if failed:
+            raise RuntimeError("web dialog failed")
+        if bid != "create":
+            return None
+        sync(out)
+        bad = validate_target(state["name"], state["parent"])
+        if bad:
+            error = f"{bad[0]}: {bad[1]}"
+            continue
+        name = state["name"].strip()
+        target = Path(state["parent"].strip()) / name
+        if non_empty_target(target):
+            from PyQt6.QtWidgets import QMessageBox
+
+            if (
+                QMessageBox.question(parent, *exists_prompt(target))
+                != QMessageBox.StandardButton.Yes
+            ):
+                error = ""
+                continue
+        return name, target, dict(sel)
+
+
+def ask_new_project(parent, default_parent: Path):
+    """Run the template picker (web when the flag is on, Qt otherwise or on any
+    failure). -> ``(name, target, sel)`` | None."""
+    from . import dialog_web
+
+    if dialog_web.enabled():
+        try:
+            return _web_new_project(parent, default_parent)
+        except Exception:
+            import logging
+
+            logging.getLogger(__name__).exception("web new-project dialog failed; using Qt")
+    dlg = NewProjectDialog(parent, default_parent=default_parent)
+    if dlg.exec() != NewProjectDialog.DialogCode.Accepted:
+        return None
+    return dlg.result_value()

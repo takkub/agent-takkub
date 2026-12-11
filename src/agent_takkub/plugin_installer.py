@@ -423,6 +423,23 @@ def _raise_low_timeouts(data: dict, floor: int) -> list[tuple[str, float, int]]:
     return changes
 
 
+# (plugin dir, floor) -> stat signature of manifests last found already
+# compliant. Spawn runs this on the Qt main thread, once per plugin: while
+# nothing changed on disk it costs stats, not reads (~0.9 s stall on a busy box).
+_compliant_manifests: dict[tuple[str, int], tuple] = {}
+
+
+def _stat_signature(paths: tuple[pathlib.Path, ...]) -> tuple:
+    signature = []
+    for path in paths:
+        try:
+            st = path.stat()
+            signature.append((path, st.st_mtime_ns, st.st_size))
+        except OSError:
+            signature.append((path, None, None))
+    return tuple(signature)
+
+
 def normalize_plugin_hook_timeout(
     plugin_dir: pathlib.Path, *, floor: int | None = None
 ) -> list[dict]:
@@ -442,20 +459,30 @@ def normalize_plugin_hook_timeout(
     """
     resolved_floor = _plugin_hook_timeout_floor() if floor is None else floor
     changed: list[dict] = []
+    key = (str(plugin_dir), resolved_floor)
+    cached = _compliant_manifests.get(key)
+    if cached is not None and _stat_signature(tuple(e[0] for e in cached)) == cached:
+        return changed
     try:
         manifest_paths = _hook_manifest_paths(plugin_dir)
     except OSError:
         return changed
+    # The default hooks.json is watched even while absent, so adding one is seen.
+    watched = dict.fromkeys([*manifest_paths, plugin_dir / "hooks" / "hooks.json"])
+    signature = _stat_signature(tuple(watched))
+    settled = True
     for path in manifest_paths:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            settled = False
             continue
         if not isinstance(data, dict):
             continue
         file_changes = _raise_low_timeouts(data, resolved_floor)
         if not file_changes:
             continue
+        settled = False  # re-verified (and cached) on the next call
         try:
             payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
             tmp = path.with_name(path.name + f".tmp{os.getpid()}")
@@ -465,4 +492,6 @@ def normalize_plugin_hook_timeout(
             continue
         for event, old, new in file_changes:
             changed.append({"file": str(path), "event": event, "old": old, "new": new})
+    if settled:
+        _compliant_manifests[key] = signature
     return changed

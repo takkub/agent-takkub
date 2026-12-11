@@ -33,6 +33,7 @@ from .config import (
 )
 from .headless_pane import HeadlessPane
 from .orchestrator import Orchestrator, _log_event, _split_shard
+from .pty_session import wait_for_teardowns
 from .roles import LEAD, Role, by_name
 
 
@@ -124,16 +125,16 @@ class HeadlessWindow(QObject):
                 self._remote.stop()
             except Exception:
                 pass
-        # wait=True first (mirrors MainWindow.closeEvent): the close path
-        # below tears sessions down on detached daemon threads, which
-        # app.quit() kills mid-tree-kill → orphaned children (review B7).
+        # Terminate first, wait once at the end (mirrors MainWindow.closeEvent):
+        # app.quit() kills the daemon teardown threads mid-tree-kill → orphaned
+        # children (review B7).
         for _role, pane in list(self.orch.iter_all_panes()):
             session = getattr(pane, "session", None)
             if session is None:
                 continue
             try:
                 pane.mark_expected_exit()
-                session.terminate(wait=True)
+                session.terminate()
             except Exception:
                 pass
         for project_name in list(self._tabs.keys()):
@@ -142,6 +143,7 @@ class HeadlessWindow(QObject):
             self.orch.close_native_chrome()
         except Exception:
             pass
+        wait_for_teardowns()
 
     # ──────────────────────────────────────────────────────────────
     # project lifecycle — mirrors main_window._open_project_tab /

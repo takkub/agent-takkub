@@ -27,7 +27,6 @@ def _stop_all_orchestrator_timers(orch) -> None:
     not just _idle_watchdog — see the callers below for why."""
     orch._idle_watchdog.stop()
     orch._resource_timer.stop()
-    orch._hot_md_timer.stop()
 
 
 def test_toggle_provider_persists_and_emits(tmp_state_path):

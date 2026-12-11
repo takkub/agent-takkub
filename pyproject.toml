@@ -1,6 +1,6 @@
 [project]
 name = "agent-takkub"
-version = "2.2.71"
+version = "2.3.0"
 description = "Desktop cockpit for orchestrating Claude Code dev teammates on Windows"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -59,13 +59,16 @@ agent_takkub = [
     "static/*.css",
     "static/*.png",
     "static/fonts/*.ttf",
-    "static/fonts/LICENSE.txt",
+    "static/ui/*.css",
+    "static/ui/*.html",
+    "static/ui/*.js",
+    "static/vendor/three/*.js",
+    "static/vendor/three/LICENSE",
+    "static/fonts/LICENSE-Inter.txt",
+    "static/fonts/LICENSE-JetBrainsMono.txt",
     "static/fonts/LICENSE-NotoSansThai.txt",
     "static/icons/*.svg",
-    # Frozen manifest for the graft CLI the cockpit installs for itself
-    # (`npm ci` — graft_store.install_graft_cli).
-    "static/graft-cli/package.json",
-    "static/graft-cli/package-lock.json",
+    "static/icons/nav/*.svg",
     # Editor page (#365 phase 2) + its vendored Monaco AMD bundle — see
     # static/editor/vendor/README.md for what's trimmed out of the stock
     # npm package and why. No CDN dependency; this IS the runtime asset.
@@ -216,7 +219,6 @@ forbidden_modules = [
     "agent_takkub.gemini_helper",
     "agent_takkub.codex_helper",
     "agent_takkub.pipeline_config",
-    "agent_takkub.vault_graph",
     "agent_takkub.docs_verify",
     "agent_takkub.doctor",
     "agent_takkub.services",
@@ -229,7 +231,6 @@ forbidden_modules = [
     "agent_takkub.project_rules",
     "agent_takkub.role_memory",
     "agent_takkub.shared_dev_tools",
-    "agent_takkub.graft_autobuild",
     "agent_takkub.user_profile",
     "agent_takkub.skill_audit",
     "agent_takkub.skill_scan",

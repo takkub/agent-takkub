@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import unicodedata
+import weakref
 from collections import deque, namedtuple
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -326,6 +327,8 @@ def _safe_screen_display(screen: pyte.Screen, *, skip_dim: bool = False) -> list
 
 
 def _render_row(line, columns: int, skip_dim: bool = False) -> str:
+    if not line:  # untouched row: nothing stored, every cell is the blank default
+        return " " * columns
     chars: list[str] = []
     skip_stub = False
     for x in range(columns):
@@ -425,6 +428,36 @@ def _fingerprint_row(line: str) -> str:
     return _TRAILING_DOTS_RE.sub("", stripped).rstrip()
 
 
+# Kill work in flight. Only app shutdown ever waits on it, under one shared
+# ceiling; a ceiling hit orphans nothing — the pane job object is closed first,
+# and an already-launched `taskkill` outlives the cockpit.
+_teardown_threads: weakref.WeakSet[threading.Thread] = weakref.WeakSet()
+TEARDOWN_WAIT_CAP_S = 5.0
+
+
+def run_teardown(target, name: str = "pty-teardown") -> threading.Thread | None:
+    """Run blocking process-kill work off the Qt main thread."""
+    thread = threading.Thread(target=target, name=name, daemon=True)
+    try:
+        thread.start()
+    except RuntimeError:
+        # Interpreter shutdown (atexit) refuses new threads: kill inline
+        # rather than leave the tree behind.
+        target()
+        return None
+    _teardown_threads.add(thread)
+    return thread
+
+
+def wait_for_teardowns(timeout: float = TEARDOWN_WAIT_CAP_S) -> bool:
+    """Wait for every outstanding teardown, `timeout` seconds in TOTAL."""
+    deadline = time.monotonic() + timeout
+    pending = list(_teardown_threads)
+    for thread in pending:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    return not any(thread.is_alive() for thread in pending)
+
+
 def _tree_kill(pid: int | None) -> None:
     """Force-kill `pid` and its entire descendant process tree.
 
@@ -447,9 +480,8 @@ def _tree_kill(pid: int | None) -> None:
         # Synchronous: `taskkill /T` must finish walking the LIVE parent→child
         # tree before the caller kills the root, or the descendants orphan (a
         # leaked `next dev` then survives — observed 3170 procs / 18 GB). This
-        # blocks, so terminate() runs it on a background thread (see terminate),
-        # NOT on the Qt main thread — keeping the ordering correct AND the UI
-        # responsive. (An earlier fire-and-forget Popen here broke the ordering.)
+        # blocks, so terminate() runs it through run_teardown, NOT on the Qt
+        # main thread — keeping the ordering correct AND the UI responsive. (An earlier fire-and-forget Popen here broke the ordering.)
         def _taskkill_tree() -> None:
             try:
                 subprocess.run(
@@ -2871,11 +2903,11 @@ class PtySession(QObject):
         threads, close the transcript.
 
         The heavy part — ``taskkill /T`` (which can take seconds on a big leaked
-        tree) plus the thread joins — runs on a background daemon thread by
-        default so the Qt main thread (orchestrator.close → terminate) never
-        freezes. Pass ``wait=True`` on application shutdown so the teardown
-        finishes inline before the process exits, otherwise the detached daemon
-        thread would be killed mid-``taskkill`` and orphan the tree on exit.
+        tree) plus the thread joins — always runs on a background thread so the
+        Qt main thread (orchestrator.close → terminate) never freezes. Pass
+        ``wait=True`` to block (at most ``TEARDOWN_WAIT_CAP_S``) for it. App
+        shutdown instead terminates every pane first and then calls
+        ``wait_for_teardowns`` once, so the kills run side by side.
 
         PyQt6 raises RuntimeError (not AttributeError) for attribute access on a
         QObject built via __new__ without __init__ (some test fixtures), so every
@@ -2931,6 +2963,12 @@ class PtySession(QObject):
             self._alive = False
         except (AttributeError, RuntimeError):
             pass
+        if kill_process:
+            try:
+                # Lets exit handlers tell our own kill from a crash.
+                self.terminate_requested = True
+            except (AttributeError, RuntimeError):
+                pass
         try:
             self._transcript = None
         except (AttributeError, RuntimeError):
@@ -2997,10 +3035,9 @@ class PtySession(QObject):
                 except Exception:
                     pass
 
-        if wait:
-            _teardown()
-        else:
-            threading.Thread(target=_teardown, name="pty-teardown", daemon=True).start()
+        thread = run_teardown(_teardown)
+        if wait and thread is not None:
+            thread.join(TEARDOWN_WAIT_CAP_S)
 
     @property
     def is_alive(self) -> bool:
@@ -3380,7 +3417,15 @@ class PtySession(QObject):
             return list(cached[1])
         with self._screen_lock:
             generation = self.__dict__.get("_output_generation")
-            rows = _safe_screen_display(screen, skip_dim=True)
+            # Only rows holding a faint cell differ from the plain render the
+            # reader thread already keeps; re-rendering every row here froze
+            # the UI ~0.9 s while many panes were streaming.
+            rows = self._display_lines_locked()
+            buffer, columns = screen.buffer, screen.columns
+            for y in range(len(rows)):
+                line = buffer.get(y)
+                if line and any(getattr(c, "dim", False) for c in line.values()):
+                    rows[y] = _render_row(line, columns, True)
             if generation is not None:
                 self._input_lines_cache = (generation, tuple(rows))
             return rows

@@ -88,26 +88,6 @@ POLICY: dict[str, ServicePolicy] = {
         breaker=False,
         reason="local filesystem scan only, already cheap and already fail-open",
     ),
-    # graft_autobuild.py's build sweep already has its own single-flight +
-    # semaphore + subprocess timeout + kill-orphan-tree handling — a second,
-    # independent breaker around the same subprocess would just duplicate
-    # that throttling with different knobs. The other half — `graft ask`/
-    # `graft mcp` query calls — run inside a SEPARATELY SPAWNED per-pane MCP
-    # server process (graft's own node process, launched by the pane, not
-    # invoked synchronously by this codebase), so there is no single
-    # in-process call site here to wrap at all. Documented gap: no breaker
-    # wired for graft in this pass; `graft_store`'s existing build-completion
-    # marker + the autobuild sweep's own retry cadence are what stand in for
-    # one today.
-    "graft": ServicePolicy(
-        "graft",
-        Label.DEGRADED,
-        "files fallback",
-        breaker=False,
-        reason="build sweep already self-throttles (single-flight+timeout+semaphore); "
-        "query calls run inside a separately-spawned MCP process, not a call site "
-        "this codebase invokes directly — gap, not yet breaker-wired",
-    ),
     # git_changes_service.py — every subprocess call already has its own
     # short timeout and degrades to an empty result/`None` on any OSError or
     # timeout (see `_run_git`); it is a UI-adjacent module (imports Qt) so it

@@ -15,7 +15,6 @@ _EXPECTED_SERVICES = {
     "21st.dev",
     "penpot",
     "storybook",
-    "graft",
     "brain_read",
     "git",
     "trace_write",

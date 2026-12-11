@@ -238,7 +238,7 @@ LAYERS: tuple[Layer, ...] = (
                 "ฟอนต์ (รองรับไทย)",
                 (
                     "Noto Sans Thai",
-                    "IBM Plex Sans Thai",
+                    "Inter",
                     "Prompt",
                     "Kanit",
                     "Sarabun",
@@ -302,7 +302,7 @@ THEME_DEFAULT: dict = {
     "theme": "Modern SaaS",
     "mode": "มืด + สว่าง (สลับได้)",
     "color": "Indigo",
-    "font": "IBM Plex Sans Thai",
+    "font": "Inter",
     "radius": "โค้งนิด",
 }
 _WEB = {

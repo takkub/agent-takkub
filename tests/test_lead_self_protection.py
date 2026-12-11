@@ -123,7 +123,6 @@ class TestOrchestratorDoneRejectsLead:
         # Suppress side-effects (QTimer, file I/O)
         monkeypatch.setattr(orch_mod.QTimer, "singleShot", staticmethod(lambda *_: None))
         monkeypatch.setattr(orch, "_save_decision_note", lambda *_a, **_kw: None)
-        monkeypatch.setattr(orch, "_write_hot_md", lambda: None)
 
         backend_pane = MagicMock()
         backend_pane.session = None

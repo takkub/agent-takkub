@@ -14,9 +14,9 @@ cockpit process (via cli_server) to start it. The child is then a child of
 the cockpit — outside every pane's job/tree — started with the platform's
 strongest detach flags so it also survives a cockpit restart:
 
-* Windows: ``DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP |
+* Windows: ``CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP |
   CREATE_BREAKAWAY_FROM_JOB`` (breakaway falls back silently when the
-  cockpit's own job forbids it).
+  cockpit's own job forbids it; a hidden console of its own, #1088).
 * POSIX: ``start_new_session=True`` (own session + process group, no
   controlling terminal).
 
@@ -175,12 +175,14 @@ def list_services(runtime_dir: Path, project: str | None) -> list[dict]:
 def _creation_kwargs() -> list[dict]:
     """Strongest-first list of Popen kwargs to try for the detach."""
     if sys.platform == "win32":
-        flags = (
-            subprocess.DETACHED_PROCESS
-            | subprocess.CREATE_NEW_PROCESS_GROUP
-            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
-        )
-        no_breakaway = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        # #1088: CREATE_NO_WINDOW, not DETACHED_PROCESS. Both cut the child
+        # off from the caller's console, but DETACHED_PROCESS leaves it with
+        # NO console at all, and PowerShell (`pwsh -File x.ps1`) then exits
+        # at once without running the script or printing anything. A hidden
+        # console of its own keeps console programs working.
+        own_console = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        flags = own_console | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        no_breakaway = own_console
         return [{"creationflags": flags}, {"creationflags": no_breakaway}]
     return [{"start_new_session": True}]
 
@@ -224,7 +226,7 @@ def spawn(
         log_fh.flush()
         for kwargs in _creation_kwargs():
             try:
-                # DETACHED_PROCESS on Windows ⇒ no console window at all.
+                # CREATE_NO_WINDOW on Windows ⇒ no console window shown.
                 # subprocess-console-ok: creationflags come from `_creation_kwargs`
                 proc = subprocess.Popen(
                     cmd,

@@ -386,7 +386,7 @@ def _update_claude() -> UpdateOutcome:
             f"@anthropic-ai/claude-code-{_node_optional_dep_tag()}` then `node install.cjs`",
         )
     # → (U+2192), not ASCII "->" — real arrow glyph, confirmed present in the
-    # bundled IBM Plex Sans (critic review 2026-08-20, finding #11).
+    # bundled Inter (critic review 2026-08-20, finding #11).
     return UpdateOutcome("claude", STATUS_UPDATED, f"v{current} → v{latest}")
 
 

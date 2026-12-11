@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 import pathlib
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -105,6 +107,36 @@ class TestResolver:
 
         monkeypatch.setattr(pathlib.Path, "home", lambda: tmp_path / "nohome")
         assert _resolve_project_memory("C:/some/cwd") is None
+
+
+class TestSlowSync:
+    def test_slow_copy_does_not_block_resolve(
+        self, env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # #1091: an 11.7 s copy froze the Qt thread inside a spawn.
+        from agent_takkub.orchestrator_text import _resolve_project_memory
+
+        env.native.mkdir(parents=True)
+        (env.native / "MEMORY.md").write_text("- rule\n", encoding="utf-8")
+        release = threading.Event()
+        real = project_memory._sync_pair
+
+        def slow(src: pathlib.Path, dst: pathlib.Path) -> int:
+            release.wait(10)
+            return real(src, dst)
+
+        monkeypatch.setattr(project_memory, "_sync_pair", slow)
+        monkeypatch.setattr(project_memory, "_SYNC_WAIT_S", 0.05)
+
+        start = time.monotonic()
+        mem = _resolve_project_memory(None, project_ns="demo")
+        elapsed = time.monotonic() - start
+        release.set()
+        project_memory._inflight[("demo", None)].result(10)
+
+        assert elapsed < 2
+        assert mem == env.native / "MEMORY.md"  # pointer survives the first sync
+        assert project_memory.central_memory_md("demo").exists()
 
 
 class TestEntryCount:

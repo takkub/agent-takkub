@@ -3,7 +3,7 @@
 Source of truth (2026-09-08 redesign): `docs/design-review/
 2026-09-08-cockpit-ui-e2e-critic-and-redesign-spec.md` +
 `2026-09-08-cockpit-ui-audit-redesign-gemini.md` — the gold `#E3B341` +
-IBM Plex Mono-for-labels system was replaced end to end with an Indigo
+JetBrains Mono-for-labels system was replaced end to end with an Indigo
 `#6366F1` (dark) / `#4F46E5` (light) accent + slate neutrals, WCAG
 AA-checked. The `GOLD_*`/`ACCENT_GOLD*` constant NAMES were kept as-is
 (renaming every call site across ~15 modules was judged not worth the
@@ -11,6 +11,14 @@ blast radius for a values-only redesign) — they now hold Indigo hex, not
 gold. Read them as "primary accent", not literally "gold". Superseded:
 `docs/design-review/2026-07-10-cockpit-settings-design-system.md` (the
 original gold system this replaces).
+
+Restyle 2026-12-09 (owner's reference: near-black neutral, pill controls,
+white primary button): Indigo and the blue-tinted slate grounds were replaced
+by neutral zinc grounds and a monochrome accent; RADIUS_* grew (10/14/18) and
+buttons became pills. Qt draws a radius larger than half the widget as a
+SQUARE corner, so never write `border-radius: 999px` — use a radius that fits
+the real height. Text on an accent fill must be ``GOLD_TEXT_ON`` (dark on the
+dark variant's white accent), never ``TEXT_PRIMARY``.
 
 Theme variants (#506): the module-level constants below ARE the live token
 values — they default to the dark set and are rebound in place by
@@ -48,25 +56,30 @@ _log = logging.getLogger(__name__)
 # ──────────────────────────────────────────────────────────────
 # Grounds — "Deep Obsidian" (2026-09-08 redesign)
 # ──────────────────────────────────────────────────────────────
-GROUND_BODY = "#08090D"
-GROUND_WINDOW = "#111318"
-GROUND_TITLEBAR = "#0B0C10"
-STATUS_STRIP_GRAD_TOP = "#171A21"
-STATUS_STRIP_GRAD_BOTTOM = "#121419"
-GROUND_SIDEBAR = "#0D0F14"
-GROUND_PANEL = "#181B22"
-GROUND_PANEL_ALT = "#1C2029"
-GROUND_INPUT = "#0F172A"
-GROUND_SELECT = "#222630"
+GROUND_BODY = "#0C0C0E"
+GROUND_WINDOW = "#0C0C0E"
+GROUND_TITLEBAR = "#0C0C0E"
+STATUS_STRIP_GRAD_TOP = "#0C0C0E"
+STATUS_STRIP_GRAD_BOTTOM = "#0C0C0E"
+GROUND_SIDEBAR = "#0C0C0E"
+GROUND_PANEL = "#141416"
+GROUND_PANEL_ALT = "#1B1B1F"
+GROUND_INPUT = "#101012"
+GROUND_SELECT = "#1B1B1F"
 # Nested-card ground one shade darker than GROUND_PANEL — the boot-flow
 # wizard's provider-list / backup-item cards (#574) sit on GROUND_PANEL and
 # need their own fill distinct from both that and GROUND_INPUT.
-GROUND_INSET = "#14171E"
+GROUND_INSET = "#101012"
+# Terminal surface — dark in BOTH variants by design (not a themed token);
+# matches terminal.html's xterm background and the web chrome's slot colour.
+TERMINAL_BG = "#0A0A0C"
+TERMINAL_BG_DARK = "#0A0A0C"
+TERMINAL_BG_LIGHT = "#FAFAFB"  # keep in sync with terminal.html
 # ToggleSwitch's unchecked track — deliberately lighter than GROUND_SELECT.
 # GROUND_SELECT against card background GROUND_PANEL had almost no delta, so
 # an off toggle's rounded-rect shape barely read against the card behind it
 # (design review 2026-07-24 #4, gemini + critic both flagged it).
-TOGGLE_TRACK_OFF = "#2D3341"
+TOGGLE_TRACK_OFF = "#6A6A75"
 # ToggleSwitch's off-track inner border, as QColor RGBA components (painted,
 # not QSS) — the white overlay that defines the shape on dark needs to flip
 # to a dark overlay on light grounds.
@@ -75,58 +88,64 @@ TOGGLE_TRACK_EDGE_RGBA: tuple[int, int, int, int] = (255, 255, 255, 20)
 # ──────────────────────────────────────────────────────────────
 # Borders
 # ──────────────────────────────────────────────────────────────
-BORDER_HAIRLINE = "rgba(255,255,255,0.07)"
-BORDER_MED = "rgba(255,255,255,0.10)"
-BORDER_STRONG = "rgba(255,255,255,0.12)"
-BORDER_STRONG2 = "rgba(255,255,255,0.14)"
+BORDER_HAIRLINE = "#26262B"
+BORDER_MED = "#26262B"
+BORDER_STRONG = "#3A3A41"
+BORDER_STRONG2 = "#3A3A41"
 # Solid-hex card border (boot-flow wizard, #574) — distinct from the
 # rgba-over-ground overlays above because it must render the same fixed
 # hue over both GROUND_PANEL and GROUND_INSET cards in one dialog.
-BORDER_CARD = "#262B36"
+BORDER_CARD = "#26262B"
 # Divider between rows inside a GROUND_INSET card — one step lighter than
 # BORDER_CARD so nested rows read as grouped, not as separate cards.
-BORDER_CARD_ROW = "#1F232C"
+BORDER_CARD_ROW = "#26262B"
 # Outline for an inert/disabled control (an already-up-to-date row's
 # checkbox, a not-yet-reached phase dot) on a GROUND_INPUT ground.
-BORDER_CONTROL = "#3A4150"
+BORDER_CONTROL = "#6A6A75"
 # Hover washes — a translucent overlay of the *text* pole (white on dark,
 # near-black on light), so the same QSS reads correctly in both variants.
 HOVER_FAINT = "rgba(255,255,255,0.04)"
-HOVER_WEAK = "rgba(255,255,255,0.05)"
+HOVER_WEAK = "rgba(255,255,255,0.07)"
+# Selection / focus blue (mockup --sel): focused field border, selected
+# segment/nav/tab marker. SEL_BG = selected-segment fill, ON_SEL = text on SEL.
+SEL = "#8AB4FF"
+SEL_BG = "#1C2637"
+ON_SEL = "#0B0B0D"
 RADIUS_SM = 8
 RADIUS_MD = 10
 RADIUS_LG = 14
 
 # ──────────────────────────────────────────────────────────────
-# Accent — Electric Indigo (2026-09-08 redesign; names kept as GOLD_* /
-# ACCENT_GOLD*, see module docstring — values are Indigo, not gold).
+# Accent — monochrome (2026-12-09 restyle; names kept as GOLD_* /
+# ACCENT_GOLD*, see module docstring). The accent is the text pole itself:
+# a white primary button on near-black, a black one on light.
 # ──────────────────────────────────────────────────────────────
-ACCENT_GOLD = "#6366F1"
+ACCENT_GOLD = "#6EA8FF"
 # Accent used as *text/glyph color* on a plain ground (contentPreTitle,
 # selected tab). Same as ACCENT_GOLD in dark; the light variant darkens it
 # further than the fill accent so small accent text still passes contrast on
 # light grounds.
-ACCENT_GOLD_TEXT = "#6366F1"
-GOLD_GRAD_TOP = "#7B7FF4"
-GOLD_GRAD_BOTTOM = "#6366F1"
-GOLD_GRAD_HOVER_TOP = "#8B8EF6"
-GOLD_TEXT_ON = "#FFFFFF"
-GOLD_CHIP_BG = "rgba(99,102,241,0.16)"
-GOLD_CHIP_BG_HOVER = "rgba(99,102,241,0.22)"
-GOLD_CHIP_BORDER = "rgba(99,102,241,0.4)"
-GOLD_CHIP_TEXT = "#A5A6F5"
+ACCENT_GOLD_TEXT = "#9CC3FF"
+GOLD_GRAD_TOP = "#6EA8FF"
+GOLD_GRAD_BOTTOM = "#6EA8FF"
+GOLD_GRAD_HOVER_TOP = "#8DBBFF"
+GOLD_TEXT_ON = "#0B0B0D"
+GOLD_CHIP_BG = "rgba(110,168,255,0.14)"
+GOLD_CHIP_BG_HOVER = "rgba(110,168,255,0.20)"
+GOLD_CHIP_BORDER = "rgba(110,168,255,0.40)"
+GOLD_CHIP_TEXT = "#9CC3FF"
 
 # ──────────────────────────────────────────────────────────────
 # Text
 # ──────────────────────────────────────────────────────────────
-TEXT_PRIMARY = "#F3F4F6"
-TEXT_PRIMARY_ALT = "#F8FAFC"
-TEXT_SECONDARY = "#9CA3AF"
-TEXT_SECONDARY_ALT = "#A6ADB8"
-TEXT_MUTED = "#6B7280"
-TEXT_MUTED_ALT = "#7C8493"
-TEXT_FAINT = "#4B5563"
-TEXT_FAINT_ALT = "#525A66"
+TEXT_PRIMARY = "#EDEDEF"
+TEXT_PRIMARY_ALT = "#EDEDEF"
+TEXT_SECONDARY = "#A1A1AA"
+TEXT_SECONDARY_ALT = "#A1A1AA"
+TEXT_MUTED = "#8B8B94"
+TEXT_MUTED_ALT = "#8B8B94"
+TEXT_FAINT = "#6A6A75"
+TEXT_FAINT_ALT = "#6A6A75"
 
 # ──────────────────────────────────────────────────────────────
 # Misc badges
@@ -219,14 +238,14 @@ PROVIDER_CURSOR = "#38bdf8"  # Cursor sky-blue
 # the value. `_BRIGHT` variants are for small dots/glyphs on dark grounds
 # where the base ramp reads too dim (task_dock / agent_pane status dots).
 # ──────────────────────────────────────────────────────────────
-STATE_OK = "#10B981"
-STATE_WARN = "#F59E0B"
-STATE_ERROR = "#ef4444"
-STATE_INFO = "#4E86F7"
-STATE_OK_BRIGHT = "#22c55e"
-STATE_WARN_BRIGHT = "#facc15"
-STATE_ERROR_BRIGHT = "#f87171"
-STATE_INFO_BRIGHT = "#0ea5e9"
+STATE_OK = "#4ADE80"
+STATE_WARN = "#FBBF24"
+STATE_ERROR = "#F87171"
+STATE_INFO = "#7DB4FF"
+STATE_OK_BRIGHT = "#4ADE80"
+STATE_WARN_BRIGHT = "#FBBF24"
+STATE_ERROR_BRIGHT = "#F87171"
+STATE_INFO_BRIGHT = "#7DB4FF"
 # Muted error-icon roundel fill (boot-flow wizard's failed-page icon, #574) —
 # duller than STATE_ERROR/BANNER_ERROR_BG so a 36px icon circle reads as
 # "handled, not alarming" (rollback already ran) rather than a live alert.
@@ -318,14 +337,14 @@ AVATAR_TINTS: tuple[str, ...] = (
 # this dict falls back to its own Role.color. codex/gemini/opencode/
 # cursor reuse the PROVIDER_* brand tokens; shell is a neutral slate.
 ROLE_COLORS: dict[str, str] = {
-    "lead": "#E3B341",
-    "frontend": "#34B7AC",
-    "backend": "#4E86F7",
+    "lead": "#A1A1AA",
+    "frontend": "#2DD4BF",
+    "backend": "#818CF8",
     "mobile": "#A472F0",
-    "devops": "#43B562",
+    "devops": "#FB923C",
     "gemini": PROVIDER_GEMINI,
     "qa": "#E39A3C",
-    "reviewer": "#F26D6D",
+    "reviewer": "#F472B6",
     "codex": PROVIDER_CODEX,
     "critic": "#F0619A",
     "shell": "#94a3b8",
@@ -362,6 +381,9 @@ _THEMED_TOKEN_NAMES: tuple[str, ...] = (
     "GROUND_SELECT",
     "GROUND_INSET",
     "TOGGLE_TRACK_OFF",
+    "SEL",
+    "SEL_BG",
+    "ON_SEL",
     "TOGGLE_TRACK_EDGE_RGBA",
     # borders / hovers
     "BORDER_HAIRLINE",
@@ -492,49 +514,52 @@ DARK_TOKENS: dict[str, object] = {name: globals()[name] for name in _THEMED_TOKE
 # variant (#a87b16/#7a5a10 — 2026-09-08 redesign, design-review audit).
 LIGHT_TOKENS: dict[str, object] = {
     # grounds — "Pure Crisp Slate"
-    "GROUND_BODY": "#E2E8F0",
-    "GROUND_WINDOW": "#F8FAFC",
-    "GROUND_TITLEBAR": "#EEF2F7",
-    "STATUS_STRIP_GRAD_TOP": "#FFFFFF",
-    "STATUS_STRIP_GRAD_BOTTOM": "#F1F5F9",
-    "GROUND_SIDEBAR": "#F1F5F9",
+    "GROUND_BODY": "#EFEFF2",
+    "GROUND_WINDOW": "#EFEFF2",
+    "GROUND_TITLEBAR": "#EFEFF2",
+    "STATUS_STRIP_GRAD_TOP": "#EFEFF2",
+    "STATUS_STRIP_GRAD_BOTTOM": "#EFEFF2",
+    "GROUND_SIDEBAR": "#EFEFF2",
     "GROUND_PANEL": "#FFFFFF",
-    "GROUND_PANEL_ALT": "#F8FAFC",
-    "GROUND_INPUT": "#F8FAFC",
-    "GROUND_SELECT": "#E2E8F0",
-    "GROUND_INSET": "#F1F5F9",
-    "TOGGLE_TRACK_OFF": "#CBD5E1",
+    "GROUND_PANEL_ALT": "#E9E9EC",
+    "GROUND_INPUT": "#FFFFFF",
+    "GROUND_SELECT": "#E9E9EC",
+    "GROUND_INSET": "#E9E9EC",
+    "TOGGLE_TRACK_OFF": "#83838F",
+    "SEL": "#2563EB",
+    "SEL_BG": "#E8EEFF",
+    "ON_SEL": "#FFFFFF",
     "TOGGLE_TRACK_EDGE_RGBA": (16, 24, 40, 36),
     # borders / hovers
-    "BORDER_HAIRLINE": "rgba(16,24,40,0.10)",
-    "BORDER_MED": "rgba(16,24,40,0.14)",
-    "BORDER_STRONG": "rgba(16,24,40,0.20)",
-    "BORDER_STRONG2": "rgba(16,24,40,0.24)",
-    "BORDER_CARD": "#E2E8F0",
-    "BORDER_CARD_ROW": "#EDF1F6",
-    "BORDER_CONTROL": "#CBD5E1",
-    "HOVER_FAINT": "rgba(16,24,40,0.04)",
-    "HOVER_WEAK": "rgba(16,24,40,0.06)",
+    "BORDER_HAIRLINE": "#D9D9DE",
+    "BORDER_MED": "#D9D9DE",
+    "BORDER_STRONG": "#CDCDD3",
+    "BORDER_STRONG2": "#CDCDD3",
+    "BORDER_CARD": "#D9D9DE",
+    "BORDER_CARD_ROW": "#D9D9DE",
+    "BORDER_CONTROL": "#83838F",
+    "HOVER_FAINT": "rgba(0,0,0,0.03)",
+    "HOVER_WEAK": "rgba(0,0,0,0.055)",
     # accent — Deep Indigo
-    "ACCENT_GOLD": "#4F46E5",
-    "ACCENT_GOLD_TEXT": "#4338CA",
-    "GOLD_GRAD_TOP": "#5B54EE",
-    "GOLD_GRAD_BOTTOM": "#4F46E5",
-    "GOLD_GRAD_HOVER_TOP": "#4338CA",
+    "ACCENT_GOLD": "#2563EB",
+    "ACCENT_GOLD_TEXT": "#1D4ED8",
+    "GOLD_GRAD_TOP": "#2563EB",
+    "GOLD_GRAD_BOTTOM": "#2563EB",
+    "GOLD_GRAD_HOVER_TOP": "#1D4ED8",
     "GOLD_TEXT_ON": "#FFFFFF",
-    "GOLD_CHIP_BG": "rgba(79,70,229,0.10)",
-    "GOLD_CHIP_BG_HOVER": "rgba(79,70,229,0.16)",
-    "GOLD_CHIP_BORDER": "rgba(79,70,229,0.35)",
-    "GOLD_CHIP_TEXT": "#4338CA",
+    "GOLD_CHIP_BG": "rgba(37,99,235,0.08)",
+    "GOLD_CHIP_BG_HOVER": "rgba(37,99,235,0.14)",
+    "GOLD_CHIP_BORDER": "rgba(37,99,235,0.35)",
+    "GOLD_CHIP_TEXT": "#1D4ED8",
     # text
-    "TEXT_PRIMARY": "#0F172A",
-    "TEXT_PRIMARY_ALT": "#1E293B",
-    "TEXT_SECONDARY": "#475569",
-    "TEXT_SECONDARY_ALT": "#52607A",
-    "TEXT_MUTED": "#64748B",
-    "TEXT_MUTED_ALT": "#5D6B85",
-    "TEXT_FAINT": "#94A3B8",
-    "TEXT_FAINT_ALT": "#8592A8",
+    "TEXT_PRIMARY": "#18181B",
+    "TEXT_PRIMARY_ALT": "#18181B",
+    "TEXT_SECONDARY": "#52525B",
+    "TEXT_SECONDARY_ALT": "#52525B",
+    "TEXT_MUTED": "#5F5F68",
+    "TEXT_MUTED_ALT": "#5F5F68",
+    "TEXT_FAINT": "#83838F",
+    "TEXT_FAINT_ALT": "#83838F",
     # badges / chips
     "SUBSTITUTE_BADGE_TEXT": "#a34d21",
     "SUBSTITUTE_BADGE_BORDER": "rgba(163,77,33,0.45)",
@@ -580,14 +605,14 @@ LIGHT_TOKENS: dict[str, object] = {
     "BADGE_CUSTOMER_BORDER": "rgba(249,115,22,0.25)",
     "BADGE_AGE_WARN": "#B45309",
     # state colors
-    "STATE_OK": "#059669",
-    "STATE_WARN": "#D97706",
-    "STATE_ERROR": "#dc2626",
-    "STATE_INFO": "#2563eb",
-    "STATE_OK_BRIGHT": "#16a34a",
-    "STATE_WARN_BRIGHT": "#b45309",
-    "STATE_ERROR_BRIGHT": "#dc2626",
-    "STATE_INFO_BRIGHT": "#0369a1",
+    "STATE_OK": "#116B33",
+    "STATE_WARN": "#854D0E",
+    "STATE_ERROR": "#B91C1C",
+    "STATE_INFO": "#1D4ED8",
+    "STATE_OK_BRIGHT": "#116B33",
+    "STATE_WARN_BRIGHT": "#854D0E",
+    "STATE_ERROR_BRIGHT": "#B91C1C",
+    "STATE_INFO_BRIGHT": "#1D4ED8",
     "STATE_ERROR_ICON_BG": "#fee2e2",
     "STATE_EXITED": "#c2410c",
     "STATE_WARN_ALT": "#b45309",
@@ -643,6 +668,26 @@ def apply_variant(variant: str) -> None:
         raise ValueError(f"unknown theme variant: {variant!r}")
     globals().update(DARK_TOKENS if variant == "dark" else LIGHT_TOKENS)
     _current_variant = variant
+    _bind_terminal_bg()
+
+
+_terminal_follows_theme = True
+
+
+def set_terminal_follow(follow: bool) -> None:
+    """Settings "terminal: follow theme / always dark"."""
+    global _terminal_follows_theme
+    _terminal_follows_theme = bool(follow)
+    _bind_terminal_bg()
+
+
+def terminal_is_light() -> bool:
+    return _terminal_follows_theme and _current_variant == "light"
+
+
+def _bind_terminal_bg() -> None:
+    global TERMINAL_BG
+    TERMINAL_BG = TERMINAL_BG_LIGHT if terminal_is_light() else TERMINAL_BG_DARK
 
 
 def retheme_open_windows() -> None:
@@ -665,7 +710,7 @@ def retheme_open_windows() -> None:
 
 
 # ──────────────────────────────────────────────────────────────
-# Fonts — bundled IBM Plex (OFL, github.com/IBM/plex) with a graceful
+# Fonts — bundled Inter + JetBrains Mono (OFL) with a graceful
 # cross-platform fallback. Never blocks boot: a missing/corrupt ttf just
 # means the fallback family is used and `ensure_fonts_loaded()["bundled"]`
 # comes back False so the caller can flag it.
@@ -685,11 +730,11 @@ FONT_MONO_FALLBACK_CANDIDATES: tuple[str, ...] = (
     "DejaVu Sans Mono",  # near-universal Linux fallback
     "Consolas",
 )
-# Neither IBM Plex Sans/Mono nor the sans fallback candidates above carry Thai
+# Neither Inter/JetBrains Mono nor the sans fallback candidates above carry Thai
 # glyphs — declaring only `sans_family` in the QSS font-family (no fallback
 # chain at all) left every Thai string in the window rendering as tofu (design
 # review 2026-07-24, root cause #2). `Noto Sans Thai` (OFL, bundled below,
-# same pattern as IBM Plex) covers this on any OS; the OS-native names are a
+# same pattern as Inter) covers this on any OS; the OS-native names are a
 # second-line fallback in case the bundled ttf ever fails to load.
 FONT_THAI_FALLBACK_CANDIDATES: tuple[str, ...] = (
     "Leelawadee UI",  # Windows
@@ -709,15 +754,15 @@ _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _FONTS_DIR = _STATIC_DIR / "fonts"
 
 _SANS_FILES = (
-    "IBMPlexSans-Regular.ttf",
-    "IBMPlexSans-Medium.ttf",
-    "IBMPlexSans-SemiBold.ttf",
-    "IBMPlexSans-Bold.ttf",
+    "Inter-Regular.ttf",
+    "Inter-Medium.ttf",
+    "Inter-SemiBold.ttf",
+    "Inter-Bold.ttf",
 )
 _MONO_FILES = (
-    "IBMPlexMono-Regular.ttf",
-    "IBMPlexMono-Medium.ttf",
-    "IBMPlexMono-SemiBold.ttf",
+    "JetBrainsMono-Regular.ttf",
+    "JetBrainsMono-Medium.ttf",
+    "JetBrainsMono-SemiBold.ttf",
 )
 _THAI_FILES = ("NotoSansThai-Regular.ttf",)
 
@@ -759,12 +804,12 @@ def _load_font_family(files: tuple[str, ...]) -> str | None:
 
 
 def ensure_fonts_loaded() -> dict[str, object]:
-    """Register the bundled IBM Plex + Noto Sans Thai ttfs with Qt (idempotent,
+    """Register the bundled Inter + Noto Sans Thai ttfs with Qt (idempotent,
     cached).
 
     Returns ``{"sans": family, "mono": family, "thai": family, "bundled":
     bool}``. ``sans``/``mono``/``thai`` are the actual family names Qt
-    registered the fonts under (not necessarily "IBM Plex Sans" verbatim — Qt
+    registered the fonts under (not necessarily "Inter" verbatim — Qt
     reads it from the font's own name table) when at least one weight loaded,
     otherwise the platform fallback family. ``bundled`` is True only when BOTH
     ``sans`` and ``mono`` loaded from disk — a partial load (e.g. Sans ok,
@@ -784,7 +829,7 @@ def ensure_fonts_loaded() -> dict[str, object]:
     bundled = sans_family is not None and mono_family is not None
     if not bundled:
         _log.warning(
-            "ensure_fonts_loaded: bundled IBM Plex fonts missing/failed to load from %s "
+            "ensure_fonts_loaded: bundled Inter/JetBrains Mono fonts missing/failed to load from %s "
             "(sans=%s, mono=%s) — falling back to platform font substitution",
             _FONTS_DIR,
             "ok" if sans_family else "missing",
@@ -814,7 +859,7 @@ def _sans_font_stack(sans_family: str) -> str:
     """Comma-separated ``font-family`` value: *sans_family* first, then a Thai
     fallback chain. Qt's QSS font-family list does per-*character* fallback —
     declaring only ``sans_family`` (as the old single-name QSS did) meant any
-    Thai codepoint IBM Plex Sans lacks a glyph for had nowhere left to fall
+    Thai codepoint Inter lacks a glyph for had nowhere left to fall
     back to and rendered as tofu (design review 2026-07-24, root cause #2).
     The bundled Noto Sans Thai family goes first in the Thai chain since it's
     guaranteed present regardless of OS; the OS-native names are a second-line
@@ -827,9 +872,19 @@ def _sans_font_stack(sans_family: str) -> str:
     return ", ".join(f'"{n}"' for n in names)
 
 
+def progress_qss() -> str:
+    """Flat 6px-radius progress bar in the accent (ui.css .bar)."""
+    return (
+        f"QProgressBar {{ background: {GROUND_PANEL}; color: {TEXT_PRIMARY};"
+        f" border: 1px solid {BORDER_STRONG2}; border-radius: 6px; text-align: center;"
+        f" min-height: 18px; }}"
+        f"QProgressBar::chunk {{ background: {GOLD_CHIP_BORDER}; border-radius: 5px; }}"
+    )
+
+
 def build_stylesheet(sans_family: str, mono_family: str) -> str:
     """Return the full QSS for the Settings window, parameterized by the
-    resolved font families (bundled IBM Plex or the platform fallback)."""
+    resolved font families (bundled Inter or the platform fallback)."""
     # Qt QSS's url(data:image/svg+xml;...) does not render (proven by pixel
     # measurement — see docs/design-review/2026-07-10-settings-ui-visual-critic.md
     # round 3): only url() pointing at a real file on disk renders the glyph.
@@ -842,6 +897,8 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
     _up_arrow_svg_disabled = (_icons_dir / f"spin-up-disabled{_suffix}.svg").as_posix()
     _down_arrow_svg_disabled = (_icons_dir / f"spin-down-disabled{_suffix}.svg").as_posix()
     _combo_arrow_on_svg = (_icons_dir / f"combo-down-on{_suffix}.svg").as_posix()
+    _check_svg = (_icons_dir / f"check{_suffix}.svg").as_posix()
+    _radio_dot_svg = (_icons_dir / f"radio-dot{_suffix}.svg").as_posix()
     _sans_stack = _sans_font_stack(sans_family)
     return f"""
     QDialog#settingsWindow, QWidget#settingsWindow, QDialog#cockpitDialog {{
@@ -909,11 +966,12 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
     QPushButton#navButton {{
         text-align: left;
         padding: 8px 12px 8px 10px;
+        margin: 1px 8px 1px 6px;
         border: none;
         background: transparent;
         color: {TEXT_SECONDARY};
         font-size: 13px;
-        border-radius: 0px;
+        border-radius: {RADIUS_SM}px;
     }}
     QPushButton#navButton:hover {{
         background: {HOVER_FAINT};
@@ -967,60 +1025,123 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
         color: {TEXT_MUTED};
         font-size: 12px;
     }}
+    /* Button system (mockup comp-*): 32px tall / radius 10, small 26px /
+       radius 8. Primary = solid accent, secondary = outline, ghost = text,
+       danger = err outline. Focus = 2px SEL border (QSS has no outline),
+       padding shrinks 1px so the box does not move. Disabled keeps contrast
+       by recolouring (QSS has no opacity). */
     QPushButton#goldButton {{
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-            stop:0 {GOLD_GRAD_TOP}, stop:1 {GOLD_GRAD_BOTTOM});
+        background: {ACCENT_GOLD};
         color: {GOLD_TEXT_ON};
-        font-weight: 700;
-        border: none;
-        border-radius: {RADIUS_SM}px;
-        padding: 8px 18px;
+        font-weight: 600;
+        border: 1px solid {ACCENT_GOLD};
+        border-radius: {RADIUS_MD}px;
+        padding: 0 14px;
+        min-height: 30px;
     }}
     QPushButton#goldButton:hover {{
-        background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-            stop:0 {GOLD_GRAD_HOVER_TOP}, stop:1 {GOLD_GRAD_TOP});
+        background: {GOLD_GRAD_HOVER_TOP};
+        border-color: {GOLD_GRAD_HOVER_TOP};
+    }}
+    QPushButton#goldButton:focus {{
+        border: 2px solid {SEL};
+        padding: 0 13px;
     }}
     QPushButton#goldButton:disabled {{
-        background: {GROUND_SELECT};
-        color: {TEXT_FAINT};
+        background: {GROUND_PANEL_ALT};
+        border: 1px solid {BORDER_HAIRLINE};
+        color: {TEXT_MUTED};
     }}
-    QPushButton#secondaryButton {{
+    QPushButton#secondaryButton, QPushButton#dialogButton {{
         background: transparent;
         border: 1px solid {BORDER_STRONG};
-        color: {TEXT_SECONDARY};
-        border-radius: {RADIUS_SM}px;
-        padding: 8px 16px;
-    }}
-    QPushButton#secondaryButton:hover {{
-        background: {HOVER_WEAK};
         color: {TEXT_PRIMARY};
+        font-weight: 500;
+        border-radius: {RADIUS_MD}px;
+        padding: 0 14px;
+        min-height: 30px;
+    }}
+    QPushButton#secondaryButton:hover, QPushButton#dialogButton:hover {{
+        background: {HOVER_WEAK};
+    }}
+    QPushButton#secondaryButton:focus, QPushButton#dialogButton:focus {{
+        border: 2px solid {SEL};
+        padding: 0 13px;
     }}
     QPushButton#secondaryButton:checked {{
-        background: {ACCENT_GOLD};
-        border: 1px solid {ACCENT_GOLD};
-        color: {GOLD_TEXT_ON};
+        background: {SEL_BG};
+        border: 1px solid {SEL};
+        color: {TEXT_PRIMARY};
     }}
-    QPushButton#secondaryButton:disabled {{
-        color: {TEXT_FAINT};
+    QPushButton#secondaryButton:disabled, QPushButton#dialogButton:disabled {{
+        color: {TEXT_MUTED};
         border: 1px solid {BORDER_HAIRLINE};
     }}
-    /* #868: unnamed buttons inside a CockpitDialog (Browse…, 👁, Log out all
-       devices …) — secondary look, compact padding so a fixed-width icon
-       button still has room for its glyph. */
-    QPushButton#dialogButton {{
+    QPushButton#ghostButton {{
         background: transparent;
-        border: 1px solid {BORDER_STRONG};
+        border: 1px solid transparent;
         color: {TEXT_SECONDARY};
-        border-radius: {RADIUS_SM}px;
-        padding: 5px 8px;
+        font-weight: 500;
+        border-radius: {RADIUS_MD}px;
+        padding: 0 14px;
+        min-height: 30px;
     }}
-    QPushButton#dialogButton:hover {{
+    QPushButton#ghostButton:hover {{
         background: {HOVER_WEAK};
         color: {TEXT_PRIMARY};
     }}
-    QPushButton#dialogButton:disabled {{
-        color: {TEXT_FAINT};
+    QPushButton#ghostButton:focus {{
+        border: 2px solid {SEL};
+        padding: 0 13px;
+    }}
+    QPushButton#ghostButton:disabled {{
+        color: {TEXT_MUTED};
+    }}
+    QPushButton#dangerButton {{
+        background: transparent;
+        border: 1px solid {STATE_ERROR};
+        color: {STATE_ERROR};
+        font-weight: 500;
+        border-radius: {RADIUS_MD}px;
+        padding: 0 14px;
+        min-height: 30px;
+    }}
+    QPushButton#dangerButton:hover {{
+        background: {HOVER_WEAK};
+    }}
+    QPushButton#dangerButton:focus {{
+        border: 2px solid {SEL};
+        padding: 0 13px;
+    }}
+    QPushButton#dangerButton:disabled {{
+        color: {TEXT_MUTED};
         border: 1px solid {BORDER_HAIRLINE};
+    }}
+    QPushButton[small="true"] {{
+        min-height: 24px;
+        padding: 0 10px;
+        border-radius: {RADIUS_SM}px;
+        font-size: 12px;
+    }}
+    QPushButton[small="true"]:focus {{
+        padding: 0 9px;
+    }}
+    QToolButton#iconButton {{
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: {RADIUS_SM}px;
+        color: {TEXT_SECONDARY};
+        min-width: 26px;
+        max-width: 26px;
+        min-height: 26px;
+        max-height: 26px;
+    }}
+    QToolButton#iconButton:hover {{
+        background: {HOVER_WEAK};
+        color: {TEXT_PRIMARY};
+    }}
+    QToolButton#iconButton:focus {{
+        border: 2px solid {SEL};
     }}
     QWidget#panel {{
         background: {GROUND_PANEL};
@@ -1065,7 +1186,7 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
     QLabel#substituteBadge {{
         color: {SUBSTITUTE_BADGE_TEXT};
         border: 1px solid {SUBSTITUTE_BADGE_BORDER};
-        border-radius: 999px;
+        border-radius: 9px;
         padding: 1px 8px;
         font-size: 11px;
         font-weight: 600;
@@ -1073,22 +1194,39 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
     QLabel#capabilityWarning {{
         color: {SUBSTITUTE_BADGE_TEXT};
         border: 1px solid {SUBSTITUTE_BADGE_BORDER};
-        border-radius: 999px;
+        border-radius: 9px;
         padding: 1px 8px;
         font-size: 11px;
         font-weight: 700;
     }}
     QLineEdit, QPlainTextEdit, QComboBox, QSpinBox {{
         background: {GROUND_INPUT};
-        border: 1px solid {BORDER_MED};
-        border-radius: {RADIUS_SM}px;
-        padding: 6px 8px;
+        border: 1px solid {BORDER_CONTROL};
+        border-radius: {RADIUS_MD}px;
+        padding: 0 11px;
+        min-height: 30px;
         color: {TEXT_PRIMARY};
-        selection-background-color: {ACCENT_GOLD};
-        selection-color: {GOLD_TEXT_ON};
+        selection-background-color: {SEL_BG};
+        selection-color: {TEXT_PRIMARY};
     }}
-    QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus {{
-        border: 1px solid {ACCENT_GOLD};
+    QPlainTextEdit {{
+        padding: 8px 11px;
+    }}
+    QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{
+        border: 2px solid {SEL};
+        padding: 0 10px;
+    }}
+    QPlainTextEdit:focus {{
+        border: 2px solid {SEL};
+        padding: 7px 10px;
+    }}
+    QLineEdit[invalid="true"], QComboBox[invalid="true"] {{
+        border: 1px solid {STATE_ERROR};
+    }}
+    QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
+        background: {GROUND_PANEL_ALT};
+        border: 1px solid {BORDER_HAIRLINE};
+        color: {TEXT_MUTED};
     }}
     /* No placeholder color was ever set here, so Qt fell back to its own
        default (a faint tint derived from the palette) — nearly unreadable
@@ -1102,8 +1240,7 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
     }}
     QComboBox::drop-down {{
         border: none;
-        border-left: 1px solid {BORDER_HAIRLINE};
-        width: 22px;
+        width: 26px;
     }}
     /* Styling ::down-arrow at all suppresses Qt's native arrow, so an explicit
        glyph is required or the combo renders as a bare text field and nobody
@@ -1172,7 +1309,7 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
     }}
     QScrollBar:vertical {{
         background: transparent;
-        width: 10px;
+        width: 8px;
         margin: 0;
     }}
     QScrollBar::handle:vertical {{
@@ -1190,7 +1327,7 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
     }}
     QScrollBar:horizontal {{
         background: transparent;
-        height: 10px;
+        height: 8px;
         margin: 0;
     }}
     QScrollBar::handle:horizontal {{
@@ -1232,20 +1369,20 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
     }}
     QTabBar::tab {{
         background: transparent;
-        color: {TEXT_MUTED};
-        padding: 8px 16px;
-        margin-right: 2px;
+        color: {TEXT_SECONDARY};
+        padding: 0;
+        margin-right: 20px;
+        min-height: 32px;
         border: none;
         border-bottom: 2px solid transparent;
-        font-weight: 600;
-        font-size: 12px;
     }}
     QTabBar::tab:hover {{
         color: {TEXT_PRIMARY};
     }}
     QTabBar::tab:selected {{
-        color: {ACCENT_GOLD_TEXT};
-        border-bottom: 2px solid {ACCENT_GOLD};
+        color: {TEXT_PRIMARY};
+        font-weight: 600;
+        border-bottom: 2px solid {SEL};
     }}
     /* #868: `color` on QDialog#cockpitDialog above does NOT cascade to child
        widgets in Qt QSS — a bare QLabel / QRadioButton fell back to the OS
@@ -1255,23 +1392,39 @@ def build_stylesheet(sans_family: str, mono_family: str) -> str:
         color: {TEXT_PRIMARY};
     }}
     QRadioButton {{
-        color: {TEXT_SECONDARY};
+        color: {TEXT_PRIMARY};
         spacing: 8px;
     }}
     QCheckBox {{
-        color: {TEXT_SECONDARY};
+        color: {TEXT_PRIMARY};
         spacing: 8px;
     }}
-    QCheckBox::indicator {{
+    QCheckBox::indicator, QRadioButton::indicator {{
         width: 14px;
         height: 14px;
-        border: 1px solid {BORDER_STRONG};
-        border-radius: 3px;
+        border: 1px solid {BORDER_CONTROL};
+        border-radius: 5px;
         background: {GROUND_INPUT};
     }}
+    QRadioButton::indicator {{
+        border-radius: 8px;
+    }}
     QCheckBox::indicator:checked {{
-        background: {ACCENT_GOLD};
-        border: 1px solid {ACCENT_GOLD};
+        background: {SEL};
+        border: 1px solid {SEL};
+        image: url("{_check_svg}");
+    }}
+    QRadioButton::indicator:checked {{
+        background: {SEL};
+        border: 1px solid {SEL};
+        image: url("{_radio_dot_svg}");
+    }}
+    QCheckBox::indicator:focus, QRadioButton::indicator:focus {{
+        border: 2px solid {SEL};
+    }}
+    QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+        background: {GROUND_PANEL_ALT};
+        border: 1px solid {BORDER_HAIRLINE};
     }}
     """
 
@@ -1292,54 +1445,41 @@ class ToggleSwitch(QAbstractButton):
         self.setCheckable(True)
         self.setChecked(checked)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(36, 20)
+        self.setFixedSize(38, 24)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
     def paintEvent(self, _event) -> None:
-        """Draws checked=gold / unchecked=neutral per the design system, with
-        a distinct muted rendering when `isEnabled()` is False (e.g. the
-        locked Lead row) — an earlier version ignored enabled state entirely
-        and a disabled switch looked identical to a live, clickable one."""
+        """Mockup toggle (34x20): off track = control border colour, on track =
+        SEL; knob 16px at 2px inset (panel colour off, ON_SEL on). Focus =
+        2px SEL ring; disabled = flat panel-alt track."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect().adjusted(1, 1, -1, -1)
-        painter.setPen(Qt.PenStyle.NoPen)
         enabled = self.isEnabled()
         checked = self.isChecked()
-
-        if checked:
-            track = QColor(ACCENT_GOLD) if enabled else QColor(TEXT_FAINT)
+        w, h = 34, 20
+        x0 = (self.width() - w) // 2
+        y0 = (self.height() - h) // 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        if not enabled:
+            track = QColor(GROUND_PANEL_ALT)
+        elif checked:
+            track = QColor(SEL)
         else:
             track = QColor(TOGGLE_TRACK_OFF)
         painter.setBrush(track)
-        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-
-        if not checked:
-            # Extra definition beyond the lighter track fill alone — a thin
-            # inner border so the switch's rounded-rect shape reads clearly
-            # against a card background close in value to the track color.
-            pen = QPen(QColor(*TOGGLE_TRACK_EDGE_RGBA))
-            pen.setWidth(1)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-            painter.setPen(Qt.PenStyle.NoPen)
-
-        knob_d = rect.height() - 4
-        knob_x = rect.right() - knob_d - 1 if checked else rect.left() + 1
+        painter.drawRoundedRect(x0, y0, w, h, h / 2, h / 2)
         if checked:
-            knob = QColor(GOLD_TEXT_ON) if enabled else QColor(GROUND_PANEL)
+            knob = QColor(ON_SEL) if enabled else QColor(TEXT_MUTED)
         else:
-            knob = QColor(TEXT_MUTED) if enabled else QColor(TEXT_FAINT)
+            knob = QColor(GROUND_PANEL) if enabled else QColor(TEXT_MUTED)
         painter.setBrush(knob)
-        painter.drawEllipse(int(knob_x), rect.top() + 2, knob_d, knob_d)
-
+        painter.drawEllipse(x0 + (16 if checked else 2), y0 + 2, 16, 16)
         if self.hasFocus() and enabled:
-            pen = QPen(QColor(ACCENT_GOLD))
+            pen = QPen(QColor(SEL))
             pen.setWidth(2)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+            painter.drawRoundedRect(x0 - 1, y0 - 1, w + 2, h + 2, (h + 2) / 2, (h + 2) / 2)
 
 
 def gold_button(text: str, parent: QWidget | None = None) -> QPushButton:
@@ -1508,7 +1648,7 @@ def gold_soft_chip(text: str, parent: QWidget | None = None, *, compact: bool = 
     font_size = "10px" if compact else "11px"
     chip.setStyleSheet(
         f'font-family: "{sans}"; background: {GOLD_CHIP_BG}; border: 1px solid {GOLD_CHIP_BORDER};'
-        f" border-radius: 999px; color: {GOLD_CHIP_TEXT}; padding: {pad};"
+        f" border-radius: 9px; color: {GOLD_CHIP_TEXT}; padding: {pad};"
         f" font-size: {font_size}; font-weight: 600;"
     )
     return chip

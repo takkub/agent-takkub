@@ -66,5 +66,8 @@ class DangerZone(QWidget):
         box.setText(f"ลบ '{self._plan.entity_id}'?\n\nจะเกิดผลดังนี้:\n{effects}")
         box.setStandardButtons(QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes)
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        if box.exec() == QMessageBox.StandardButton.Yes:
+        box.button(QMessageBox.StandardButton.Yes).setText("ลบ")
+        from ... import dialog_web
+
+        if dialog_web.exec_box(box) == QMessageBox.StandardButton.Yes:
             self.delete_requested.emit(self._plan.version)

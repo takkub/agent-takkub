@@ -30,7 +30,7 @@ def make_source_badge(ownership: Ownership, parent: QWidget | None = None) -> QL
     label.setStyleSheet(
         f"QLabel#sourceBadge {{"
         f"background: {bg}; border: 1px solid {border}; color: {text_color};"
-        f"border-radius: 999px; padding: 2px 10px; font-weight: 600;"
+        f"border-radius: 9px; padding: 2px 10px; font-weight: 600;"
         f"}}"
     )
     return label

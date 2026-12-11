@@ -20,6 +20,7 @@ unchanged from the old top-tab-strip implementation.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from datetime import datetime
 from pathlib import Path
@@ -54,7 +55,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import cockpit_theme
+from . import cockpit_theme, web_chrome
 from .agent_pane import AgentPane
 from .cli_server import CliServer
 from .config import (
@@ -78,6 +79,7 @@ from .project_explorer import project_roots
 from .project_nav import ProjectNav
 from .project_tab import ProjectTab
 from .project_wizard import ProjectWizardMixin
+from .pty_session import wait_for_teardowns
 from .roles import DEFAULT_TEAMMATES, LEAD, Role, by_name
 from .status_header import StatusHeaderMixin
 from .task_dock import COLLAPSED_W as _TASKS_DOCK_COLLAPSED_W
@@ -142,16 +144,16 @@ def _handle_cli_bind_error(error_msg: str) -> None:
     # 2. Show actionable dialog so the user knows exactly what happened.
     QMessageBox.critical(
         None,
-        "CLI server failed to start",
-        f"The cockpit's internal CLI server could not bind to a port:\n\n"
+        "เปิด CLI server ไม่สำเร็จ",
+        f"CLI server ภายในของ cockpit จองพอร์ตไม่ได้:\n\n"
         f"  {error_msg}\n\n"
-        "Most likely causes:\n"
-        "  • Another cockpit instance is already running\n"
-        "  • Antivirus or firewall is blocking loopback sockets\n"
-        "  • Windows socket layer issue (try restarting the machine)\n\n"
-        "To find what is holding the port:\n"
+        "สาเหตุที่พบบ่อย:\n"
+        "  • มี cockpit อีกตัวเปิดอยู่แล้ว\n"
+        "  • Antivirus หรือ firewall บล็อก loopback socket\n"
+        "  • ระบบ socket ของ Windows มีปัญหา (ลองรีสตาร์ทเครื่อง)\n\n"
+        "ดูว่าอะไรจองพอร์ตอยู่:\n"
         "  netstat -ano | findstr :LISTENING\n\n"
-        "The cockpit will now exit. Close any other cockpit windows and retry.",
+        "cockpit จะปิดตัวเอง ปิดหน้าต่าง cockpit อื่นแล้วลองใหม่",
     )
 
     # 3. Graceful exit — pane workflow is non-functional without the CLI.
@@ -200,6 +202,18 @@ class MainWindow(
             f"QSplitter::handle:hover {{ background: {cockpit_theme.BORDER_STRONG2}; }}"
         )
 
+    def _retheme_terminals(self) -> None:
+        for i in range(self.tabs.count()):
+            pane_tabs = getattr(self.tabs.widget(i), "pane_tabs", None)
+            for k in range(pane_tabs.count() if pane_tabs is not None else 0):
+                pane = pane_tabs.widget(k)
+                try:
+                    pane._terminal.apply_term_theme()
+                    if self._chrome_host is not None:
+                        pane.set_web_chrome(True)  # rebinds the flat pane background
+                except (AttributeError, RuntimeError):
+                    continue
+
     def retheme(self) -> None:
         """#506 live theme switch: re-apply the window chrome with the newly
         bound tokens. Status-bar chips/meters restyle themselves on their
@@ -207,9 +221,11 @@ class MainWindow(
         per tick). Project nav rows, task dock cards, and pane tab strips
         used to complete only on restart (2026-09-08 design review finding)
         — each now exposes its own `retheme()` hook, called below; each
-        pane's terminal keeps its own dark ANSI palette by design, untouched
-        here."""
+        pane's terminal follows the theme unless Settings says "always dark"."""
         self._apply_base_stylesheet()
+        self._retheme_terminals()
+        if self._chrome_host is not None:
+            self._chrome_host.retheme()
         try:
             self._update_status()
         except Exception:
@@ -330,7 +346,27 @@ class MainWindow(
         # path then surfaces as a silent Chromium renderer crash on Windows
         # (pythonw shows nothing; the cockpit window never appears).
 
-        outer.addWidget(self.tabs, 1)
+        # Web chrome (web_chrome.py): the project rail, pane tabs, pane header,
+        # composer, Tasks panel and bottom bar are an HTML page in one
+        # QWebEngineView; `self.tabs` (the terminal stack) is laid over its
+        # slot. TAKKUB_WEB_CHROME=0 keeps the Qt chrome; a load failure falls
+        # back at runtime (ChromeHost.fallback -> apply_chrome_mode(False)).
+        self._chrome_host: web_chrome.ChromeHost | None = None
+        if web_chrome.enabled():
+            try:
+                self.tabs.set_web_chrome(True)
+                self._chrome_host = web_chrome.ChromeHost(self, self.tabs)
+                web_chrome.set_active(True)
+                outer.addWidget(self._chrome_host, 1)
+            except Exception:  # never block boot on the new chrome
+                logging.getLogger(__name__).exception("web chrome init failed; using Qt chrome")
+                self._chrome_host = None
+                self.tabs.set_web_chrome(False)
+                web_chrome._fallback_latched = True
+        if self._chrome_host is None:
+            outer.addWidget(self.tabs, 1)
+        else:
+            self.tabs.currentChanged.connect(lambda _i: self._chrome_host.schedule_push())
 
         # ── editor dock: the ONE app-wide Monaco WebView (#365 phase 2) ──
         # Master-plan RAM hard rule §4: exactly one Monaco WebView for the
@@ -423,6 +459,13 @@ class MainWindow(
 
         # ── status bar ────────────────────────────────────
         self._build_status_bar()
+        if self._chrome_host is not None:
+            # Hidden, not removed: its chips/buttons keep refreshing and the
+            # web bottom bar reads/clicks them (web_chrome._build_bottom).
+            self._status.hide()
+            self._status.messageChanged.connect(self._chrome_host.status_message)
+            self.orch.statusChanged.connect(self._chrome_host.schedule_push)
+            self.orch.ledgerChanged.connect(lambda _p: self._chrome_host.schedule_push())
         # The performance-health chip (_chip_performance, built inside
         # _build_status_bar) used to live in the global status-header row.
         # It's parked here instead, side-by-side with the token/usage meter,
@@ -876,27 +919,39 @@ class MainWindow(
             tab = self._current_tab()
             return getattr(tab, "lead_pane", None) if tab is not None else None
 
+        def _web(name, qt_target):
+            """Web chrome: spotlight the page element (an anchor widget laid over
+            it); no web chrome (or it fell back): the original Qt widget."""
+            host = self._chrome_host
+
+            def target():
+                if host is not None and web_chrome.active():
+                    return host.anchor(name)
+                return qt_target()
+
+            return target
+
         return [
             TutorialStep(
-                lambda: getattr(self.tabs, "_add_btn", None),
+                _web("newProject", lambda: getattr(self.tabs, "_add_btn", None)),
                 "1 · เพิ่มโปรเจค",
                 "เริ่มที่นี่ — กด “+ New project” เพื่อเปิดหรือ import โปรเจคที่อยากให้ทีมช่วยทำ "
                 "แต่ละโปรเจคมี Lead + teammates แยกกัน",
             ),
             TutorialStep(
-                _lead_pane,
+                _web("comp", _lead_pane),
                 "2 · คุยกับ Lead",
                 "พิมพ์บอก Lead ตรงนี้ว่าอยากทำอะไร (เช่น “เพิ่มหน้า login”) แล้วกด Enter — "
                 "Lead จะวางแผนแล้ว spawn teammate ที่เหมาะกับงานให้เอง",
             ),
             TutorialStep(
-                lambda: getattr(self, "_btn_pipelines", None),
+                _web("settings", lambda: getattr(self, "_btn_pipelines", None)),
                 "3 · Settings",
                 "ตั้งค่าว่าแต่ละ role จะได้ MCP / plugin อะไรบ้าง (เช่น browser automation ให้ QA) "
                 "หรือสร้าง role ใหม่ — มีผลกับ pane ที่ spawn ใหม่ทันที",
             ),
             TutorialStep(
-                lambda: getattr(self, "_btn_doctor", None),
+                _web("doctor", lambda: getattr(self, "_btn_doctor", None)),
                 "4 · Doctor",
                 "เช็คว่าเครื่องพร้อม — เวอร์ชัน core, plugins, MCPs, providers ครบไหม "
                 "กด Fix ซ่อมอัตโนมัติได้เลย",
@@ -916,6 +971,23 @@ class MainWindow(
                 pass
         self._tutorial = TutorialOverlay(self, self._build_tutorial_steps())
         self._tutorial.start()
+
+    def apply_chrome_mode(self, web: bool) -> None:
+        """Switch every hidden Qt chrome piece on/off (used by the web chrome's
+        runtime fallback: web=False restores the original Qt window)."""
+        self.tabs.set_web_chrome(web)
+        for i in range(self.tabs.count()):
+            tab = self.tabs.widget(i)
+            if isinstance(tab, ProjectTab):
+                tab.set_web_chrome(web)
+                panes = [tab.pane_tabs.widget(k) for k in range(tab.pane_tabs.count())]
+                for pane in panes:
+                    hook = getattr(pane, "set_web_chrome", None)
+                    if callable(hook):
+                        hook(web)
+        self._status.setVisible(not web)
+        if not web:
+            self._chrome_host = None
 
     def _maybe_autostart_tutorial(self) -> None:
         """Open the tour once per install (first launch), then never again unless
@@ -1354,6 +1426,7 @@ class MainWindow(
             return
         dlg = BacklogDialog(self.orch, project, parent=self)
         dlg.exec()
+        dlg.deleteLater()
 
     def _toggle_tasks_dock(self, checked: bool | None = None) -> None:
         if checked is None:
@@ -1409,7 +1482,7 @@ class MainWindow(
             "<b>Default cwd</b> when <code>--cwd</code> omitted: active project's<br>"
             "role-matched path (frontend→web, backend→api, ...)."
         )
-        QMessageBox.information(self, "agent-takkub help", text)
+        QMessageBox.information(self, "วิธีใช้ agent-takkub", text)
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_F1:
@@ -1431,8 +1504,22 @@ class MainWindow(
         # work); the 📋 Tasks button opens the Backlog popup (#684 — planned
         # work). Two different views, deliberately on different triggers.
         QShortcut(QKeySequence("Ctrl+Shift+T"), self).activated.connect(
-            lambda: self._toggle_tasks_dock(None)
+            lambda: (
+                self._chrome_host.run_command("tasksToggle", {})
+                if self._chrome_host is not None
+                else self._toggle_tasks_dock(None)
+            )
         )
+        if self._chrome_host is not None:
+            # Window-level shortcuts that work while a terminal has focus —
+            # Ctrl+Shift only, so they never steal a terminal key.
+            for n in range(1, 10):
+                QShortcut(QKeySequence(f"Ctrl+Shift+{n}"), self).activated.connect(
+                    lambda n=n: self._chrome_host.run_command("nthPane", {"n": n - 1})
+                )
+            QShortcut(QKeySequence("Ctrl+Shift+A"), self).activated.connect(
+                lambda: self._chrome_host.run_command("jumpWaiting", {})
+            )
         # Ctrl+Shift+B opens the Backlog popup from the keyboard too.
         QShortcut(QKeySequence("Ctrl+Shift+B"), self).activated.connect(self._open_backlog_dialog)
 
@@ -1730,13 +1817,15 @@ class MainWindow(
             return False, f"no open tab for project '{project}'"
 
         if confirm:
+            from . import dialog_web
+
+            dialog_web.confirm_verb("ปิดแท็บ")
             answer = QMessageBox.question(
                 self,
-                "Close tab",
-                f"Close '{tab.project_name}' tab? Lead + every teammate pane for "
-                f"this project will be terminated.",
+                "ปิดแท็บโปรเจค",
+                f"ปิดแท็บ {tab.project_name}? Lead และ pane ของทีมทั้งหมดในโปรเจคนี้จะถูกปิด",
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Ok,
+                QMessageBox.StandardButton.Cancel,
             )
             if answer != QMessageBox.StandardButton.Ok:
                 return False, "cancelled"
@@ -1856,15 +1945,6 @@ class MainWindow(
         self._limit_label_host = tab
         tab.mount_usage_widget(self._usage_corner)
         self._tasks_dock_widget.set_project(tab.project_name)
-        # graft code-graph auto-build: only kicks a background build for
-        # paths that have no graph yet — see graft_autobuild.py. Never
-        # blocks the tab switch.
-        try:
-            from .graft_autobuild import ensure_project_graph_async
-
-            ensure_project_graph_async(tab.project_name)
-        except Exception:
-            pass
         try:  # #1069: first assign after a start finds the recall index warm
             from .core.brain.facade import warm_context_index_async
 
@@ -1971,9 +2051,12 @@ class MainWindow(
                 "Lead + every teammate pane for this project will be closed "
                 "and Lead respawned."
             )
+        from . import dialog_web
+
+        dialog_web.confirm_verb("รีสตาร์ท Lead")
         confirm = QMessageBox.question(
             self,
-            "Restart Lead",
+            "รีสตาร์ท Lead",
             body,
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
@@ -2009,12 +2092,15 @@ class MainWindow(
         # the usual silent close.
         open_names = self._open_projects()
         if len(open_names) > 1:
+            from . import dialog_web
+
+            dialog_web.confirm_verb("ปิด cockpit")
             confirm = QMessageBox.question(
                 self,
-                "Close cockpit",
+                "ปิด cockpit",
                 (
-                    f"Close cockpit with {len(open_names)} tabs open?\n\n"
-                    f"Lead + every teammate pane in these projects will end:\n"
+                    f"ปิด cockpit ทั้งที่เปิดอยู่ {len(open_names)} แท็บ?\n\n"
+                    f"Lead และ pane ของทีมทั้งหมดในโปรเจคเหล่านี้จะถูกปิด:\n"
                     f"  {', '.join(open_names)}"
                 ),
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
@@ -2031,11 +2117,6 @@ class MainWindow(
         # reaps them on exit. (A Doctor git fetch or a 120s-per-plugin install
         # would have blown any bounded close-time wait anyway.)
 
-        # `graft viz` (🧠 chip's "Open Graph Viewer" button) is a plain node
-        # HTTP server, not a pane session — nothing else terminates it on
-        # cockpit close, so it would otherwise keep listening forever.
-        self.stop_graft_viewer()
-
         self._save_window_state()
         self._persist_open_tabs()
         # Capture the live teammate-pane picture BEFORE we terminate the
@@ -2047,23 +2128,14 @@ class MainWindow(
         if callable(_mark):
             _mark()
         self.orch.write_session_snapshot()
-        # Also write a per-project resume brief (~last 20 exchanges)
-        # to `<vault>/07-AI-Command-Center/briefs/` so the next session
-        # can read it and pick up context without scrolling pane
-        # history. Best-effort: no vault → silently skipped.
-        try:
-            self.orch.write_resume_briefs()
-        except Exception:
-            pass
         # Walk every project namespace, not just the active view, so a
         # background tab's panes are also terminated cleanly.
         for _role, pane in list(self.orch.iter_all_panes()):
             if pane.session is not None:
                 pane.mark_expected_exit()
-                # wait=True: tear down inline on app exit so taskkill /T
-                # finishes before the process dies — a detached daemon
-                # teardown would be killed mid-kill and orphan the tree.
-                pane.session.terminate(wait=True)
+                # No wait here: every tree-kill runs side by side and the
+                # wait_for_teardowns() below covers them all at once.
+                pane.session.terminate()
         try:
             self.orch.close_native_chrome()
         except Exception:
@@ -2090,6 +2162,8 @@ class MainWindow(
         except Exception:
             pass
         self.cli.close()
+        # Bounded: let the kills finish before the process dies.
+        wait_for_teardowns()
         super().closeEvent(event)
 
 

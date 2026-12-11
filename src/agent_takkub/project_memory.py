@@ -26,9 +26,13 @@ intentionally excluded — it owns the project-wide MEMORY.md instead").
 from __future__ import annotations
 
 import logging
+import os
 import pathlib
 import shutil
+import threading
+from concurrent.futures import Future
 
+from . import bg_pool
 from .config import RUNTIME_DIR, lead_cwd
 from .path_safe import safe_segment
 
@@ -41,6 +45,12 @@ _log = logging.getLogger(__name__)
 # NOT synced: #516 F1 split them off precisely so teammate memory stops
 # pooling into Lead's project MEMORY.md — the central store is Lead's.
 _PROJECT_DIR_PREFIX = "takkub-project-"
+
+# #1091: how long a spawn (Qt main thread) waits for a sync. Normally ms; AV
+# scans, a network/cloud-synced home or a wedged disk took it to 11.7 s.
+_SYNC_WAIT_S = 0.5
+_TMP_SUFFIX = ".sync-tmp"
+_inflight: dict[tuple[str, str | None], Future] = {}
 
 
 def central_dir(project_ns: str) -> pathlib.Path:
@@ -98,11 +108,12 @@ def _sync_pair(src: pathlib.Path, dst: pathlib.Path) -> int:
     re-run is a no-op."""
     copied = 0
     try:
-        entries = list(src.iterdir())
+        # Index last: once MEMORY.md shows up, the entries it lists are there.
+        entries = sorted(src.iterdir(), key=lambda p: p.name == "MEMORY.md")
     except OSError:
         return 0
     for f in entries:
-        if not f.is_file():
+        if not f.is_file() or f.name.endswith(_TMP_SUFFIX):
             continue
         target = dst / f.name
         try:
@@ -110,7 +121,14 @@ def _sync_pair(src: pathlib.Path, dst: pathlib.Path) -> int:
             if target.exists() and target.stat().st_mtime >= src_m - 1e-3:
                 continue
             dst.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, target)
+            # Copy aside then rename: a half-written target has mtime=now, so
+            # a concurrent sync would copy it back over the source.
+            tmp = dst / f".{f.name}.{threading.get_ident()}{_TMP_SUFFIX}"
+            try:
+                shutil.copy2(f, tmp)
+                os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
             copied += 1
         except OSError:
             _log.warning("project-memory sync copy failed: %s -> %s", f, target)
@@ -129,3 +147,28 @@ def sync(project_ns: str, cwd: str | None = None) -> int:
         copied += _sync_pair(native, central)
         copied += _sync_pair(central, native)
     return copied
+
+
+def synced_memory_md(project_ns: str, cwd: str | None = None) -> pathlib.Path | None:
+    """`sync()` off the calling thread, then the MEMORY.md to point a pane at.
+
+    Waits at most `_SYNC_WAIT_S`; a slower sync keeps running in the
+    background. If the central index is not there yet (first sync still
+    copying) the newest native one is returned, so the pane keeps a pointer.
+    """
+    key = (project_ns, cwd)
+    fut = _inflight.get(key)
+    if fut is None or fut.done():
+        # One running sync per key, so a stuck disk holds one pool worker.
+        fut = _inflight[key] = bg_pool.submit(sync, project_ns, cwd)
+    try:
+        fut.result(timeout=_SYNC_WAIT_S)
+    except TimeoutError:
+        _log.warning("project-memory sync still running after %ss: %s", _SYNC_WAIT_S, project_ns)
+    except Exception:
+        _log.exception("project-memory sync failed for %s", project_ns)
+    central = central_memory_md(project_ns)
+    if central.exists():
+        return central
+    native = [d / "MEMORY.md" for d in _native_memory_dirs(project_ns, cwd=cwd)]
+    return max((m for m in native if m.exists()), key=lambda m: m.stat().st_mtime, default=None)

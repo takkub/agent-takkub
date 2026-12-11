@@ -1,8 +1,34 @@
 # agent-takkub — feature reference
 
-> The long-form feature tour that used to live in the root `README.md` (moved here 2026-11-28 when the README was rewritten into a one-screen overview). Content is unchanged apart from links made absolute.
+> The long-form feature tour. The root `README.md` is the short overview; details live here.
 >
 > Back to the [README](https://github.com/takkub/agent-takkub#readme) · full CLI: [docs/lead/cli-reference.md](https://github.com/takkub/agent-takkub/blob/main/docs/lead/cli-reference.md) · releases: [CHANGELOG.md](https://github.com/takkub/agent-takkub/blob/main/CHANGELOG.md)
+
+## 🖥️ The desktop interface
+
+The main window, Settings, dialogs and the Backlog window are drawn as HTML inside the app; the terminals are unchanged.
+
+|  |  |
+| :-- | :-- |
+| 🗂️ **Layout** | Project rail on the left, pane tabs and header on top, the terminal, a message box for the Lead, and a Tasks panel (Backlog / Git / Logs) on the right. |
+| 🌓 **Dark and light** | Set the theme in **Settings → General**. |
+| 🔎 **Search** | `Ctrl+K` jumps to a project, a pane, Settings, Doctor or a new shell. |
+| 📊 **Quota** | The chip at the bottom opens usage per provider and account. |
+| 📋 **Backlog** | A board of every task per project: reorder, defer, close or add. `Ctrl+Shift+T` toggles the Tasks panel. |
+| ↩️ **Fallback** | If a page fails to load or its renderer dies, the previous Qt screen comes back. Set `TAKKUB_WEB_CHROME`, `TAKKUB_WEB_SETTINGS` or `TAKKUB_WEB_DIALOGS` to `0` to turn a part off yourself. |
+
+> The interface text is in Thai. The new interface has not been tested on macOS yet.
+
+## 🏢 The 3D office
+
+Each project can be shown as **text**, **3D**, or **mini** (ย่อ: the terminal with a small office view). Use the switch beside the pane tabs or `Ctrl+Shift+O`.
+
+- Every position of your team is a character; running panes show their status and task, with a whiteboard fed by the Backlog and a TV with usage and totals.
+- Click the scene, then: `W A S D` / arrows walk, `Space` swings, `E` talks to the teammate beside you (same path as `takkub send`), `V` is first person, `Esc` leaves.
+- Extras: a tower view for switching project, dress-up and nicknames, a pet, table tennis, a group photo, and ambient sound (off by default).
+- In mini view, drag the small window to another corner or double-click it to open the full view.
+
+---
 
 ## ✨ Why agent-takkub?
 
@@ -29,7 +55,6 @@ A single AI agent hits a wall on big work: context fills up, sub-tasks collide, 
 | 🧾 **Per-role memory + L2 archive** | Each teammate keeps a short, token-budgeted "learned notes" file; entries that get trimmed for space are archived (not deleted) to a searchable sibling file instead of being lost. |
 | 🔎 **BM25 search (`takkub search`)** | Full-text search over session logs and role-memory archives, ranked with Okapi BM25 — tokenizes both English words and Thai character trigrams, no external segmenter. |
 | ✅ **Evidence-gated QA/review** | A verify role's "done" report is checked for actual evidence (a file, a test run, an exit code) — reports with no evidence cited get flagged for the Lead instead of trusted at face value. |
-| 🧬 **Structural code-intelligence (`graft`)** | Symbol search, call-graph tracing, and signatures-only file views wired into code-reading roles (frontend/backend/mobile/devops/qa/reviewer/critic) — no LLM call, ~92% smaller than reading a large file whole. Fully optional: install with `takkub doctor --fix` (needs Node ≥ 20); a pane never gets the extra tools unless a project's graph has actually finished building. The graph lives outside the repo (`~/.agent-takkub/graft-graphs`, never committed); disable entirely with `TAKKUB_SKIP_GRAFT_BUILD=1`. |
 
 ### Reliability & diagnostics
 
@@ -53,7 +78,7 @@ Model diversity beats a single point of view. Takkub lets the Lead pull in a **s
 | 🟠 **OpenCode** | sst OpenCode | One CLI, 75+ model backends (GLM · DeepSeek · local Ollama …) |
 | ⚫ **Cursor** | Cursor CLI (`cursor-agent`) | Pick per-task from Cursor's own model roster |
 
-**Pick the model, not just the CLI.** Every provider — and every *role* — can be pinned to a specific model from **Settings → Providers & Roles**, or from the terminal:
+**Pick the model, not just the CLI.** Every provider — and every *role* — can be pinned to a specific model from **Settings → Roles & ตำแหน่ง**, or from the terminal:
 
 ```bash
 takkub provider model gemini "Gemini 3.1 Pro (High)"   # this CLI spawns with that model
@@ -95,8 +120,6 @@ agent-takkub
 
 **Requirements** — Node.js ≥ 18 and Python ≥ 3.11 already on your system. The installer creates an isolated Python runtime and Desktop launcher, and installs missing Claude and Codex CLIs into your npm global prefix. Existing provider installations are reused. Authenticate with `claude login` and `codex login` before using those providers.
 
-**Optional: `graft` code-intelligence** needs Node ≥ 20 — stricter than the cockpit's own Node ≥ 18 floor. It's off until you run `takkub doctor --fix`; without it (or on Node 18–19), the cockpit runs exactly the same, just without the extra structural-search tools for code-reading roles.
-
 </td></tr>
 </table>
 
@@ -104,7 +127,7 @@ agent-takkub
 
 ## 🚦 Two ways to run: 1:1 or a whole team
 
-A chip in the status bar flips how the Lead works:
+The team setting (status menu at the bottom left) flips how the Lead works:
 
 - **👤 1:1 (default)** — one agent per role, one feature at a time. Focused and predictable.
 - **👥 Multi** — hand the Lead several independent features and it **fans out** into multiple instances per role (`frontend#1…#K`, `backend#1…#K`) running at once, like a team of several devs per position. Finishes fast.
@@ -114,6 +137,10 @@ Dependent work stays sequential automatically; **QA is always the final gate**, 
 ---
 
 ## 🔄 Orchestration Flow
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/takkub/agent-takkub/main/assets/readme/workflow.svg" alt="Workflow: You → Lead plans → specialist panes build in parallel → qa / reviewer / critic verify → ship; failed checks loop back" width="100%">
+</p>
 
 ```mermaid
 sequenceDiagram
@@ -147,7 +174,7 @@ sequenceDiagram
 - **💬 Live Lead console** — the Lead's replies stream to your phone in real time (with a "still working…" indicator); type back to steer it.
 - **📊 Pulse** — a glanceable, project-grouped view of which teammates are running and for how long.
 - **🎛️ View vs. control** — read-only by default; flip to control mode to send prompts or open projects remotely.
-- **🔒 Three-factor, off by default** — secret path + bearer token (never in the QR) + a password gate, on a loopback-only server behind a Cloudflare/ngrok tunnel, with per-client sessions & brute-force lockout. Data-minimized: never ships raw tool output, commands, or filesystem paths. Turn it on from the cockpit's **🌐 Remote** chip.
+- **🔒 Three-factor, off by default** — secret path + bearer token (never in the QR) + a password gate, on a loopback-only server behind a Cloudflare/ngrok tunnel, with per-client sessions & brute-force lockout. Data-minimized: never ships raw tool output, commands, or filesystem paths. Turn it on from **Remote** in the status menu at the bottom left.
 
 > **Docker / headless:** `docker-compose.yml` publishes the remote-control port on `127.0.0.1` only, and the sandbox (`--profile sim`) will not start until you set your own `TAKKUB_SIM_PASSWORD` in `.env`. If another machine has to reach it, put an **authenticating reverse proxy** or a **VPN** in front — never publish the port straight to the internet. See [SECURITY.md](https://github.com/takkub/agent-takkub/blob/main/SECURITY.md).
 
@@ -171,6 +198,28 @@ sequenceDiagram
 | `takkub provider install <name>` | Install one provider CLI (Codex / OpenCode) |
 | `takkub provider model <name> [<model>]` | Show or set the model a provider spawns with (`--clear` to reset) |
 | `takkub provision` | Install / repair plugins + browser tools |
+
+---
+
+## 🕑 Earlier changes
+
+| | Version | Change |
+| :-- | :-- | :-- |
+| ➕ | 2.2.63 | `takkub eval add / list / show / set / run / retire`: keep cases that failed before and re-run their checks, with pass→fail changes shown first. `eval run` prints the plan first and runs only with `--confirm <token>` |
+| ➕ | 2.2.63 | A task that was called off is recorded as cancelled (`takkub done --cancelled`, `takkub close --role X --cancel`), not as FAILED |
+| ➕ | 2.2.61 | Start the cockpit when the computer starts (Settings → General, off by default) |
+| ➕ | 2.2.61 | Machine-load guard: a per-pane worker budget, and `takkub status` shows a `[machine]` line |
+| ➕ | 2.2.49 | Docker compose stacks that a pane started are stopped when the work ends |
+| ➕ | 2.2.47 | `takkub mcp add <name> --url <URL>` for HTTP MCP servers |
+| ➕ | 2.2.35 · 2.2.45 | **PM** tab: one chat across all projects (`takkub pm summary / send`) |
+| ➕ | 2.2.34 | `takkub report check <file.html>` captures a report at 360/390/768/1440 px and checks for overflow |
+| ➕ | 2.2.32 | `takkub backups list \| prune` shows and clears what the cockpit set aside instead of deleting it |
+| ➕ | 2.2.22 | New project → **Clone from repo** |
+| ➖ | 2.2.61 | Default plugin set cut to `pordee` only. The others are still available to install |
+| ➖ | 2.2.53 | **ccc** semantic search and the `takkub gemini` one-shot command removed |
+| ➖ | 2.2.26 | **Figma** integration removed |
+
+Every release is listed in [CHANGELOG.md](https://github.com/takkub/agent-takkub/blob/main/CHANGELOG.md).
 
 ---
 

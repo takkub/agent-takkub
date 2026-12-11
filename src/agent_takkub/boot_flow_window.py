@@ -614,7 +614,7 @@ class _PhaseDot(QWidget):
 def _draw_warn_triangle(painter: QPainter, size: float, color: str) -> None:
     """Outline warning-triangle + exclamation mark (mockup's SVG icon,
     viewBox 24, stroke-width 2.5) scaled to `size` — not the "⚠" text glyph,
-    which tofus on the bundled IBM Plex fonts exactly like the other glyphs
+    which tofus on the bundled Inter fonts exactly like the other glyphs
     `boot_update_window.py` already documents replacing for the same
     reason. Shared by `_WarnTriangle` (the 16px footer/legend icon) and the
     failed-page 36px result disk's 20px icon so both trace to one drawing."""
@@ -1461,7 +1461,7 @@ class BootFlowWindow(QDialog):
         # budgeted against. A genuinely fixed width removes that
         # feedback loop: the column is always exactly this wide, so the
         # elide budget computed off it is always the real one.
-        self._migrate_footer_right.setFixedWidth(220)
+        self._migrate_footer_right.setFixedWidth(250)  # Inter is wider than Plex
         self._migrate_footer_right.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )

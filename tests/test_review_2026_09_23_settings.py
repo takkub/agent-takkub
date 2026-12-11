@@ -351,8 +351,6 @@ class TestKnowledgeDesignSecondClickSurvivesDeletedThread:
             "_collect_knowledge_status",
             lambda _project: {
                 "Brain": (True, "ok"),
-                "Obsidian": (None, "-"),
-                "Graft": (True, "ok"),
             },
         )
         monkeypatch.setattr(

@@ -1,0 +1,91 @@
+/* Layout + behaviour rules for the main-window chrome (chrome.html).
+   Visual tokens/components come from ui.css (the approved mockup CSS). */
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg,#0C0C0E)}
+body{background:#0C0C0E}
+body.light{background:#EFEFF2}
+#root{width:100vw;height:100vh;display:flex;flex-direction:column;overflow:hidden;position:relative;user-select:none;-webkit-user-select:none}
+#main{display:flex;flex:1;min-height:0}
+#center{flex:1;display:flex;flex-direction:column;min-width:0}
+#rail{display:flex;flex-direction:column;border-right:1px solid var(--bd);flex:none}
+#tasks .scroll{scrollbar-width:thin;scrollbar-color:var(--bd2) transparent}
+#tasks{display:flex;flex-direction:column;border-left:1px solid var(--bd);flex:none;background:var(--bg)}
+#tasks.drawer{position:absolute;right:0;top:0;bottom:38px;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.35);border-left-color:var(--bd2)}
+#tabs{height:44px;display:flex;align-items:center;padding:0 10px;border-bottom:1px solid var(--bd);gap:6px;flex:none;overflow:hidden}
+#hdr{height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--bd);flex:none}
+#slotwrap{flex:1;padding:8px;min-height:0;display:flex}
+#slot{flex:1;border:1px solid var(--bd2);border-radius:10px;background:#0A0A0C;box-shadow:0 1px 3px rgba(0,0,0,.10)}
+/* layering: bars sit on the panel colour, one step above the page ground */
+#tabs,#hdr,#foot{background:var(--panel)}
+#tabs{border-bottom:0}
+/* secondary controls stay quiet until wanted */
+#hdr .ic{opacity:.42}#hdr:hover .ic,#hdr .ic:focus-visible{opacity:1}
+#chips .hint{visibility:hidden}#comp:focus-within #chips .hint{visibility:visible}
+#foot .ib{width:30px;padding:0;justify-content:center}
+/* task list: status bar + title + tag, separated by space */
+#tasks .scroll{gap:14px}
+#tasks .cd{background:transparent;border:0;border-left:3px solid var(--bd2);border-radius:0;padding:2px 0 2px 12px}
+#tasks .cd.k-in{border-left-color:var(--info)}#tasks .cd.k-wa{border-left-color:var(--warn)}#tasks .cd.k-er{border-left-color:var(--err)}#tasks .cd.k-vi{border-left-color:var(--c-violet)}
+#tasks .cd .who{visibility:hidden;min-width:0}#tasks .cd:hover .who,#tasks .cd:focus-visible .who{visibility:visible}
+#tasks .ttl{-webkit-line-clamp:2}
+/* project file tree */
+.ftree{flex:1;min-height:120px;display:flex;flex-direction:column;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--bd2) transparent}
+.ftree .tr{flex:none;height:26px;display:flex;align-items:center;gap:6px;padding-right:6px;border:0;border-radius:7px;background:transparent;color:var(--tx);text-align:left;cursor:pointer;min-width:0;font-size:12.5px}
+.ftree .tr:hover{background:var(--hov)}
+.ftree .tr.sel{background:var(--selbg);color:var(--accent-text)}
+.ftree .tr.hd{font-weight:600}
+.ftree .tr.dim{opacity:.62}
+.ftree .tw{width:12px;flex:none;display:inline-flex;color:var(--tx3)}
+.ftree .ico{flex:none}
+#comp{display:flex;flex-direction:column;gap:8px;padding:4px 12px 10px;flex:none}
+#chips{display:flex;align-items:center;gap:8px;min-height:22px}
+#inrow{display:flex;align-items:stretch;gap:8px}
+#ta{flex:1;min-height:56px;max-height:160px;border-radius:12px;resize:none;user-select:text;-webkit-user-select:text;outline:0;padding:9px 11px;line-height:1.45;font:inherit}
+#ta:focus{border:2px solid var(--sel);padding:8px 10px}
+#ta::placeholder{color:var(--tx3)}
+#inbtns{justify-content:flex-end;flex-direction:row;align-items:flex-end;gap:6px}
+#foot{height:38px;display:flex;align-items:center;gap:8px;padding:0 12px;border-top:1px solid var(--bd);flex:none}
+#pop{position:absolute;inset:0;pointer-events:none;z-index:50}
+#pop>*{pointer-events:auto}
+.menu{position:absolute;min-width:230px;background:var(--panel);border:1px solid var(--bd2);border-radius:10px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:1px}
+.cp.light .menu{box-shadow:0 8px 24px rgba(0,0,0,.16)}
+.menu .mi,.pal .mi{height:30px;border:0;background:transparent;color:var(--tx);border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 10px;text-align:left;cursor:pointer;white-space:nowrap}
+.menu .mi:hover,.menu .mi:focus-visible,.pal .mi:hover,.pal .mi:focus-visible{background:var(--hov)}
+.menu .mi .k{margin-left:auto;color:var(--tx3)}
+.menu .ml{padding:6px 10px 2px;color:var(--tx3);font-size:12px}
+.menu .mrow{display:flex;justify-content:space-between;gap:16px;padding:4px 10px;color:var(--tx2)}
+.menu hr{height:1px;background:var(--bd);border:0;margin:4px 0}
+.menu.usage{width:380px;max-width:calc(100vw - 16px);overflow-y:auto;gap:8px;padding:8px}
+.menu.usage .cd{flex:none}
+.menu.usage .cd{background:transparent;border:0;border-bottom:1px solid var(--bd);border-radius:0;padding:6px 8px 14px;gap:6px}
+.pal{position:absolute;left:50%;top:80px;transform:translateX(-50%);width:520px;max-width:92vw;background:var(--panel);border:1px solid var(--bd2);border-radius:14px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:6px}
+.pal .mi{height:34px;flex:none}
+button:focus-visible,.pt:focus-visible{outline:0;box-shadow:inset 0 0 0 2px var(--sel)}
+button{font-family:inherit}
+#toast{position:absolute;left:50%;bottom:56px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--bd2);border-radius:10px;padding:8px 14px;display:none;z-index:60;max-width:70vw}
+.ms{overflow:auto}
+.scroll{overflow-y:auto;min-height:0}
+.qopt{display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer}
+.nv{cursor:pointer}
+.pt .st{font-size:12px}
+.ellip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logline{font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--tx2);white-space:pre-wrap;word-break:break-all;user-select:text}
+#comp.drop #ta{border:2px dashed var(--sel);padding:8px 10px}
+/* Tasks panel: never scroll sideways — wrap long titles/paths, clamp, ellipsis the rest */
+#tasks .scroll{overflow-x:hidden}
+#tasks .cd,#tasks .cd *{min-width:0;max-width:100%;box-sizing:border-box}
+#tasks .ttl{overflow-wrap:anywhere;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#tasks .ttl.q6{-webkit-line-clamp:6}
+#tasks .cd .r{min-width:0}
+
+/* drag handles on the rail / Tasks panel edges (kept out of the terminal slot) */
+.gut{position:absolute;top:0;bottom:38px;width:7px;cursor:col-resize;z-index:30;display:none}
+.gut:hover,.gut.drag{background:var(--sel);opacity:.45}
+
+/* many pane tabs: the strip scrolls, the + button stays put */
+#tabs .tscr{display:flex;align-items:center;gap:6px;min-width:0;flex:0 1 auto;overflow-x:auto;overflow-y:hidden}
+#tabs .tscr::-webkit-scrollbar{display:none}
+#tabs .tscr .pt{flex:none}
+#tabs .ic,#tabs .b{flex:none}
+#tabs .tscr.tight .pt{padding:0 7px;gap:5px}#tabs .tscr.tight .pt .me{display:none}
+#tabs .sg{flex:none}
+#qcard.flash{outline:2px solid var(--warn);outline-offset:2px;border-radius:10px}

@@ -99,3 +99,29 @@ def test_a_file_written_moments_ago_is_read_for_real(tmp_path, _clean):
     cached_read.serve_stale_on_ui_thread()
     p.write_text('{"v": 22}', encoding="utf-8")
     assert cached_read.read_cached(p, json.loads) == {"v": 22}
+
+
+def test_ui_nowait_never_falls_back_to_missing_after_the_entry_is_dropped(
+    tmp_path, _clean, monkeypatch
+):
+    """review round 2 N3: an overflow `_cache.clear()` or a failed revalidate
+    made the Qt thread answer the default (quota policy `park` -> `reroute`)."""
+    p = tmp_path / "quota-policy.json"
+    _aged(p, '{"policy": "park"}')
+
+    def read():
+        return cached_read.read_cached(p, json.loads, missing={}, ui_nowait=True)
+
+    assert read() == {"policy": "park"}
+    cached_read.serve_stale_on_ui_thread()
+
+    cached_read._cache.clear()  # overflow
+    assert read() == {"policy": "park"}
+    cached_read.invalidate()  # same state a failed revalidate leaves behind
+    assert read() == {"policy": "park"}
+
+    p.unlink()  # a deleted file really does mean the default
+    cached_read._read_now(
+        (os.fspath(p), "json.loads"), os.fspath(p), json.loads, {}, "utf-8", None, 0.0
+    )
+    assert read() == {}

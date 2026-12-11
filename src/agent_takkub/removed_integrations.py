@@ -31,11 +31,14 @@ from pathlib import Path
 from . import config
 
 #: name -> release it left in. Add a name here when an integration is removed.
-REMOVED_INTEGRATIONS: dict[str, str] = {"figma": "2.2.25", "ccc": "2.2.53"}
+REMOVED_INTEGRATIONS: dict[str, str] = {"figma": "2.2.25", "ccc": "2.2.53", "graft": "2.3.0"}
 
 # Names matched EXACTLY (case-insensitive), not as a substring: "ccc" would
 # otherwise catch any key that merely contains the letters.
-_EXACT_NAMES = frozenset({"ccc"})
+# graft (code-graph MCP, removed 2.3.0): the cleanup drops its MCP entry and
+# role grants. Its graph stores (`graft-graphs/`, `graft-staging/`) are left
+# for `takkub prune` (disk_usage.py), which lists them as reclaimable.
+_EXACT_NAMES = frozenset({"ccc", "graft"})
 
 
 # Cockpit-written leftovers OUTSIDE the generic MCP/plugin containers.

@@ -1,7 +1,6 @@
 """`takkub doctor`'s "context" section (`19_DIAGNOSTICS_OBSERVABILITY.md`:
-last Context Builder trace — token counts/latency/dedup). Obsidian's own
-vault/canonical-metadata/dedup-index status is already `doctor.
-check_obsidian` (opt-in `--obsidian`, #365 phase 8) — not repeated here.
+last Context Builder trace — token counts/latency/dedup). (The Obsidian vault
+mirror and its `doctor --obsidian` check were removed in 2.3.0.)
 Lives here (not inline in `doctor.py`) so a parallel pane editing
 `doctor.py`'s own body for an unrelated section never collides with this
 one — `doctor.py`'s `check_context` only wraps `build_findings()`'s rows

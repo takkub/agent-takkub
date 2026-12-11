@@ -484,6 +484,34 @@ def _model_switch_suffix(row: dict) -> str:
     return f" · 🔻 สลับรุ่นกลางงาน: {', '.join(parts)}" if parts else ""
 
 
+def _sibling_passed_checks(project: str, role: str, task_id: str, impact: dict) -> frozenset[str]:
+    """#1082: check IDs another pane of the same position (`frontend#2` for
+    `frontend`) already passed on this exact plan — the pane closing now may
+    report those as pending instead of re-proving them."""
+    from .impact_contract import _owner_key
+
+    digest = impact.get("plan_digest")
+    if not digest:
+        return frozenset()
+    passed: set[str] = set()
+    for group in _load_state(project).get("groups", []):
+        for feat in group.get("features", []):
+            for row in feat.get("rows", []):
+                other = row.get("impact")
+                if (
+                    not isinstance(other, dict)
+                    or other.get("plan_digest") != digest
+                    or row.get("task_id") == task_id
+                    or _owner_key(row.get("role")) != _owner_key(role)
+                ):
+                    continue
+                checks = (other.get("evidence") or {}).get("checks")
+                for res in checks if isinstance(checks, list) else []:
+                    if isinstance(res, dict) and res.get("status") == "pass":
+                        passed.add(str(res.get("id")))
+    return frozenset(passed)
+
+
 def check_impact_completion(
     project: str,
     role: str,
@@ -514,7 +542,12 @@ def check_impact_completion(
         return error
     current_revision = revision if revision is not None else git_revision(active["cwd"], project)
     error = validate_evidence(
-        active["impact"]["plan"], evidence, task_id=task_id, revision=current_revision, role=role
+        active["impact"]["plan"],
+        evidence,
+        task_id=task_id,
+        revision=current_revision,
+        role=role,
+        sibling_passed=_sibling_passed_checks(project, role, task_id, active["impact"]),
     )
     if error:
         return error

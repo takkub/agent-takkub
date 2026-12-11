@@ -226,6 +226,50 @@ class _NpmUpdateThread(QThread):
             self.done.emit(False, current, "", str(e))
 
 
+def _claude_update_issue_line(result: dict) -> tuple[str, str]:
+    """Issue auto-filing status line + its colour (shared by the Qt and web report dialogs).
+    The user wants action-needed findings filed to GitHub so they can fix later."""
+    issue_line = ""
+    issue_color = ""
+    if result.get("issue_error"):
+        issue_line = f"⚠️ เปิด issue ไม่สำเร็จ: {result['issue_error']}"
+        issue_color = cockpit_theme.BANNER_ERROR_TEXT
+    elif result.get("issue_skipped") and result.get("issue_number"):
+        issue_line = (
+            f"📋 มี issue เดิมสำหรับ version นี้อยู่แล้ว: #{result['issue_number']} "
+            f"({result.get('issue_url', '')})"
+        )
+        issue_color = cockpit_theme.ROLE_COLOR_FALLBACK
+    elif result.get("issue_number"):
+        issue_line = (
+            f"📋 เปิด GitHub issue ให้แล้ว: #{result['issue_number']} "
+            f"({result.get('issue_url', '')}) — มาสั่งแก้ทีหลังได้"
+        )
+        issue_color = cockpit_theme.BANNER_OK_TEXT
+    elif result.get("analysis_ok") and not result.get("issue_action_required"):
+        issue_line = "✅ AI ประเมินว่าไม่ต้องแก้ระบบ — ไม่เปิด issue"
+        issue_color = cockpit_theme.ROLE_COLOR_FALLBACK
+    return issue_line, issue_color
+
+
+def _claude_update_body(result: dict) -> str:
+    """Markdown body of the report: the AI analysis, or why it is missing."""
+    if result.get("analysis_ok"):
+        return result.get("analysis", "")
+    # Analysis failed (offline / claude error). Don't block the update —
+    # just say we couldn't assess and surface why.
+    why = result.get("analysis", "ไม่ทราบสาเหตุ")
+    body = (
+        "## ⚠️ วิเคราะห์ความเข้ากันได้ไม่สำเร็จ\n\n"
+        f"`{why}`\n\n"
+        "ยังอัพเดตได้ แต่ไม่มีรายงานความเข้ากันได้ — ดู changelog เองที่ "
+        "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md"
+    )
+    if not result.get("changelog_ok"):
+        body += "\n\n_(โหลด changelog ไม่ได้ด้วย — อาจ offline)_"
+    return body
+
+
 _NPM_THREADS: set = set()
 
 
@@ -250,9 +294,12 @@ class MainWindowUpdateMixin:
         else:
             body = "Restart cockpit? All panes will be closed and the app will relaunch."
 
+        from . import dialog_web
+
+        dialog_web.confirm_verb("รีสตาร์ท")
         confirm = QMessageBox.question(
             self,
-            "Restart cockpit",
+            "รีสตาร์ท cockpit",
             body,
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
@@ -459,6 +506,15 @@ class MainWindowUpdateMixin:
     def _show_claude_update_dialog(self, cur: str, latest: str, result: dict) -> None:
         """Report dialog: version diff + AI compatibility analysis (markdown),
         with [อัพเดตเลย] / [ปิด] buttons."""
+        from . import dialog_web
+
+        if dialog_web.enabled():
+            try:
+                if self._show_claude_update_dialog_web(cur, latest, result):
+                    return
+            except Exception:
+                pass  # host failed → the Qt dialog below
+
         from PyQt6.QtWidgets import (
             QDialog,
             QDialogButtonBox,
@@ -479,47 +535,14 @@ class MainWindowUpdateMixin:
         )
         layout.addWidget(header)
 
-        # Issue auto-filing status (the user wants action-needed findings filed
-        # to GitHub so they can fix later). Show what happened.
-        issue_line = ""
-        if result.get("issue_error"):
-            issue_line = f"⚠️ เปิด issue ไม่สำเร็จ: {result['issue_error']}"
-            issue_color = cockpit_theme.BANNER_ERROR_TEXT
-        elif result.get("issue_skipped") and result.get("issue_number"):
-            issue_line = (
-                f"📋 มี issue เดิมสำหรับ version นี้อยู่แล้ว: #{result['issue_number']} "
-                f"({result.get('issue_url', '')})"
-            )
-            issue_color = cockpit_theme.ROLE_COLOR_FALLBACK
-        elif result.get("issue_number"):
-            issue_line = (
-                f"📋 เปิด GitHub issue ให้แล้ว: #{result['issue_number']} "
-                f"({result.get('issue_url', '')}) — มาสั่งแก้ทีหลังได้"
-            )
-            issue_color = cockpit_theme.BANNER_OK_TEXT
-        elif result.get("analysis_ok") and not result.get("issue_action_required"):
-            issue_line = "✅ AI ประเมินว่าไม่ต้องแก้ระบบ — ไม่เปิด issue"
-            issue_color = cockpit_theme.ROLE_COLOR_FALLBACK
+        issue_line, issue_color = _claude_update_issue_line(result)
         if issue_line:
             issue_label = QLabel(issue_line, dlg)
             issue_label.setWordWrap(True)
             issue_label.setStyleSheet(f"color:{issue_color}; font-size:12px; padding:2px;")
             layout.addWidget(issue_label)
 
-        if result.get("analysis_ok"):
-            body = result.get("analysis", "")
-        else:
-            # Analysis failed (offline / claude error). Don't block the update —
-            # just say we couldn't assess and surface why.
-            why = result.get("analysis", "ไม่ทราบสาเหตุ")
-            body = (
-                "## ⚠️ วิเคราะห์ความเข้ากันได้ไม่สำเร็จ\n\n"
-                f"`{why}`\n\n"
-                "ยังอัพเดตได้ แต่ไม่มีรายงานความเข้ากันได้ — ดู changelog เองที่ "
-                "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md"
-            )
-            if not result.get("changelog_ok"):
-                body += "\n\n_(โหลด changelog ไม่ได้ด้วย — อาจ offline)_"
+        body = _claude_update_body(result)
 
         browser = QTextBrowser(dlg)
         browser.setMarkdown(body)
@@ -550,6 +573,39 @@ class MainWindowUpdateMixin:
         buttons.rejected.connect(dlg.reject)
         layout.addWidget(buttons)
         dlg.exec()
+
+    def _show_claude_update_dialog_web(self, cur: str, latest: str, result: dict) -> bool:
+        """Web version of the report dialog; same [อัพเดต] handler as the Qt button.
+        False → host failed, caller shows the Qt dialog."""
+        from . import dialog_web
+
+        blocks: list[dict] = [{"type": "text", "text": f"Claude Code CLI: v{cur} → v{latest}"}]
+        issue_line, _color = _claude_update_issue_line(result)
+        if issue_line:
+            blocks.append({"type": "text", "text": issue_line, "muted": True})
+        blocks.append({"type": "text", "text": _claude_update_body(result)})
+        dlg = dialog_web.WebDialog(
+            self,
+            {
+                "title": f"อัพเดต Claude CLI · v{cur} → v{latest}",
+                "width": 760,
+                "blocks": blocks,
+                "buttons": [
+                    {"id": "close", "text": "ปิด"},
+                    {"id": "update", "text": f"⬆ อัพเดตเป็น v{latest}", "kind": "primary"},
+                ],
+                "default": "update",
+                "cancel": "close",
+            },
+        )
+        btn, _vals = dlg.run(self)
+        failed = dlg.failed
+        dlg.deleteLater()
+        if failed:
+            return False
+        if btn == "update":
+            self._confirm_and_apply_claude_update(cur, latest)
+        return True
 
     def _count_live_claude_panes(self) -> int:
         """How many alive panes are backed by claude.exe (Lead is always; a
@@ -591,6 +647,9 @@ class MainWindowUpdateMixin:
             return
 
         live = self._count_live_claude_panes()
+        from . import dialog_web
+
+        dialog_web.confirm_verb("อัพเดตและปิด pane")
         confirm = QMessageBox.question(
             self,
             "อัพเดต Claude CLI",
@@ -615,7 +674,6 @@ class MainWindowUpdateMixin:
             self._persist_open_tabs,
             getattr(self.orch, "mark_clean_shutdown", lambda: None),  # #977
             self.orch.write_session_snapshot,
-            self.orch.write_resume_briefs,
         ):
             try:
                 fn()
@@ -694,18 +752,23 @@ class MainWindowUpdateMixin:
         def _checked(ok: bool, current: str, latest: str, msg: str) -> None:
             try:
                 if not ok:
-                    QMessageBox.warning(self, "Update check failed", msg)
+                    QMessageBox.warning(self, "เช็คอัพเดตไม่สำเร็จ", msg)
                     return
                 if latest == current:
                     self._status.showMessage(f"🔄 Up to date (v{current})", 6_000)
                     return
+                web = self._ask_npm_update_web(current, latest)
+                if web is not None:
+                    if web:
+                        self._start_npm_update_install(latest)
+                    return
                 confirm = QMessageBox.question(
                     self,
-                    "Update available",
-                    f"agent-takkub v{latest} is available (you have v{current}).\n\n"
-                    "Update now? The cockpit will restart itself when done —\n"
-                    "pane state is saved and teammates respawn automatically.\n"
-                    "Your projects + config in ~/.agent-takkub stay untouched.",
+                    "มีเวอร์ชันใหม่",
+                    f"มี agent-takkub v{latest} แล้ว (ตอนนี้ v{current})\n\n"
+                    "อัพเดตเลยไหม? เสร็จแล้ว cockpit จะรีสตาร์ทเอง —\n"
+                    "สถานะ pane ถูกบันทึกและทีมจะ respawn ให้อัตโนมัติ\n"
+                    "โปรเจคและ config ใน ~/.agent-takkub ไม่ถูกแตะ",
                     QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
                     QMessageBox.StandardButton.Ok,
                 )
@@ -718,6 +781,52 @@ class MainWindowUpdateMixin:
         worker.finished.connect(lambda w=worker: _NPM_THREADS.discard(w))
         worker.finished.connect(worker.deleteLater)
         worker.start()
+
+    def _ask_npm_update_web(self, current: str, latest: str) -> bool | None:
+        """HTML "มีเวอร์ชันใหม่" dialog (flag TAKKUB_WEB_DIALOGS). True = update now,
+        False = later, None = web host unavailable (caller shows the Qt question).
+        The real flow is one blocking ``npm install -g`` + automatic restart: it
+        reports no download %, so none is drawn; the install stage stays the status
+        bar + the update chip's "Updating…" text, as before."""
+        try:
+            from . import dialog_web
+
+            if not dialog_web.enabled():
+                return None
+            dlg = dialog_web.WebDialog(
+                self,
+                {
+                    "title": f"มีเวอร์ชันใหม่ {latest}",
+                    "icon": "info",
+                    "blocks": [
+                        {
+                            "type": "text",
+                            "text": f"agent-takkub v{latest} พร้อมใช้งาน (ตอนนี้ v{current}) — "
+                            "ติดตั้งผ่าน npm แล้วเริ่ม cockpit ใหม่เอง สถานะ pane ถูกบันทึก "
+                            "และทีมจะกลับมาอัตโนมัติ โปรเจคและค่าใน ~/.agent-takkub ไม่ถูกแตะ",
+                        },
+                        {
+                            "type": "text",
+                            "muted": True,
+                            "text": "ขั้นตอน: ติดตั้ง (npm install -g อาจใช้เวลาหลายนาที) → เริ่มใหม่",
+                        },
+                    ],
+                    "buttons": [
+                        {"id": "later", "text": "ภายหลัง"},
+                        {"id": "update", "text": "อัปเดตและเริ่มใหม่", "kind": "primary"},
+                    ],
+                    "default": "update",
+                    "cancel": "later",
+                },
+            )
+            btn, _vals = dlg.run(self)
+            failed = dlg.failed
+            dlg.deleteLater()
+            if failed:
+                return None
+            return btn == "update"
+        except Exception:
+            return None
 
     def _start_npm_update_install(self, latest: str) -> None:
         self._btn_update.setEnabled(False)
@@ -736,10 +845,10 @@ class MainWindowUpdateMixin:
                     self._btn_update.setText("🔄 Update via npm")
                     QMessageBox.critical(
                         self,
-                        "Update failed",
-                        f"{msg}\n\nNothing was restarted — the cockpit keeps running\n"
-                        "on the current version. You can retry, or run\n"
-                        "`npm install -g agent-takkub@latest` in a terminal.",
+                        "อัพเดตไม่สำเร็จ",
+                        f"{msg}\n\nยังไม่ได้รีสตาร์ทอะไร — cockpit ใช้เวอร์ชันเดิมต่อ\n"
+                        "ลองใหม่ได้ หรือรัน\n"
+                        "`npm install -g agent-takkub@latest` ใน terminal",
                     )
                     return
                 _log_event("cockpit_npm_update", version=latest)
@@ -904,16 +1013,16 @@ class MainWindowUpdateMixin:
 
             convert = QMessageBox.question(
                 self,
-                "Convert to git checkout?",
-                "This install isn't git-tracked, so the cockpit can't pull\n"
-                "updates the usual way. Want to convert this folder into a\n"
-                f"proper git checkout linked to:\n\n  {OFFICIAL_REPO_URL}\n\n"
-                "Safe:  projects.json, runtime/, .venv/, *.log, and AGENTS.md\n"
-                "       are gitignored and won't be touched.\n"
-                "Lost:  any local edits you made to tracked cockpit files\n"
-                "       (README, CLAUDE.md, source code) — they'll be\n"
-                "       replaced with the upstream version.\n\n"
-                "After conversion the 🔄 update chip will work normally.",
+                "แปลงเป็น git checkout?",
+                "ชุดติดตั้งนี้ไม่ได้อยู่ใน git cockpit จึงดึงอัพเดตแบบปกติไม่ได้\n"
+                "ต้องการแปลงโฟลเดอร์นี้เป็น git checkout ที่ผูกกับ:\n\n"
+                f"  {OFFICIAL_REPO_URL}\n\n"
+                "ปลอดภัย:  projects.json, runtime/, .venv/, *.log และ AGENTS.md\n"
+                "          อยู่ใน gitignore ไม่ถูกแตะ\n"
+                "จะหาย:   การแก้ไฟล์ของ cockpit ที่ git ติดตามอยู่\n"
+                "          (README, CLAUDE.md, source code) จะถูกแทนด้วย\n"
+                "          เวอร์ชันต้นทาง\n\n"
+                "แปลงแล้วปุ่มอัพเดต 🔄 จะใช้งานได้ตามปกติ",
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -923,21 +1032,21 @@ class MainWindowUpdateMixin:
             ok, msg = init_git_repo()
             self._status.clearMessage()
             if not ok:
-                QMessageBox.critical(self, "Convert failed", msg)
+                QMessageBox.critical(self, "แปลงไม่สำเร็จ", msg)
                 return
             QMessageBox.information(
                 self,
-                "Converted",
-                f"{msg}\n\nCockpit will restart now to apply the upstream version.",
+                "แปลงแล้ว",
+                f"{msg}\n\ncockpit จะรีสตาร์ทตอนนี้เพื่อใช้เวอร์ชันต้นทาง",
             )
             self._restart_cockpit()
             return
         if not status.get("ok"):
             QMessageBox.warning(
                 self,
-                "Update check failed",
-                f"Could not read git status:\n{status.get('error', 'unknown')}\n\n"
-                "The next 5-minute check will retry automatically.",
+                "เช็คอัพเดตไม่สำเร็จ",
+                f"อ่าน git status ไม่ได้:\n{status.get('error', 'unknown')}\n\n"
+                "รอบเช็คอีก 5 นาทีจะลองใหม่ให้เอง",
             )
             return
         if not status.get("clean"):
@@ -954,14 +1063,14 @@ class MainWindowUpdateMixin:
                 return
             files = fresh.get("dirty_files", status.get("dirty_files", []))
             preview = "\n".join(f"  • {f}" for f in files[:20])
-            more = "" if len(files) <= 20 else f"\n  …and {len(files) - 20} more"
+            more = "" if len(files) <= 20 else f"\n  …และอีก {len(files) - 20} ไฟล์"
             QMessageBox.warning(
                 self,
-                "Local edits block update",
-                "Tracked files have uncommitted changes:\n\n"
+                "มีไฟล์แก้ค้าง อัพเดตไม่ได้",
+                "ไฟล์ที่ git ติดตามอยู่ยังมีการแก้ที่ไม่ได้ commit:\n\n"
                 f"{preview}{more}\n\n"
-                "Commit, stash, or revert these before pulling. The\n"
-                "update chip will refresh on the next 5-minute tick.",
+                "commit, stash หรือ revert ก่อนดึงอัพเดต\n"
+                "ปุ่มอัพเดตจะรีเฟรชในรอบ 5 นาทีถัดไป",
             )
             return
         behind = status.get("behind", 0)
@@ -980,21 +1089,21 @@ class MainWindowUpdateMixin:
         # automatically (detached, post-quit) instead of asking the user to.
         deps_changing = pyproject_will_change_on_pull()
         pip_note = (
-            "\n\n📦 New dependencies detected — they'll be installed\n"
-            "automatically (pip install -e .) before the cockpit\n"
-            "comes back, so this restart takes a little longer."
+            "\n\n📦 มี dependency ใหม่ — จะติดตั้งให้อัตโนมัติ\n"
+            "(pip install -e .) ก่อน cockpit กลับมา\n"
+            "รีสตาร์ทรอบนี้จึงนานขึ้นเล็กน้อย"
             if deps_changing
             else ""
         )
         confirm = QMessageBox.question(
             self,
-            "Pull update + restart",
-            f"Pull {behind} commit{'s' if behind != 1 else ''} from origin/main "
-            "and restart cockpit to apply the new version?\n\n"
-            "⚠ Cockpit will restart immediately after the pull.\n\n"
-            "Your project paths (projects.json), session history\n"
-            "(runtime/), and venv are safe — only git-tracked files\n"
-            f"are touched.{pip_note}",
+            "ดึงอัพเดตแล้วรีสตาร์ท",
+            f"ดึง {behind} commit จาก origin/main แล้วรีสตาร์ท cockpit "
+            "เพื่อใช้เวอร์ชันใหม่?\n\n"
+            "⚠ cockpit จะรีสตาร์ททันทีหลังดึงเสร็จ\n\n"
+            "path โปรเจค (projects.json), ประวัติ session (runtime/)\n"
+            "และ venv ปลอดภัย — แตะเฉพาะไฟล์ที่ git ติดตาม"
+            f"{pip_note}",
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Ok,
         )
@@ -1020,7 +1129,7 @@ class MainWindowUpdateMixin:
             return
         msg = result.get("message", "update failed")
         if not result.get("ok"):
-            QMessageBox.critical(self, "Pull failed", msg)
+            QMessageBox.critical(self, "ดึงอัพเดตไม่สำเร็จ", msg)
             self._schedule_update_check()
             return
         if deps_changing:
@@ -1056,7 +1165,6 @@ class MainWindowUpdateMixin:
             self._persist_open_tabs,
             getattr(self.orch, "mark_clean_shutdown", lambda: None),  # #977
             self.orch.write_session_snapshot,
-            self.orch.write_resume_briefs,
         ):
             try:
                 fn()
@@ -1146,10 +1254,6 @@ class MainWindowUpdateMixin:
             self.orch.write_session_snapshot()
         except Exception:
             pass
-        try:
-            self.orch.write_resume_briefs()
-        except Exception:
-            pass
         # Release port file so the successor can reclaim or renumber cleanly.
         _release_port_file()
 
@@ -1179,9 +1283,8 @@ class MainWindowUpdateMixin:
 
             QMessageBox.critical(
                 self,
-                "Restart failed",
-                f"Could not launch a new cockpit:\n{e}\n\n"
-                "Quit this cockpit manually and run agent-takkub.bat.",
+                "รีสตาร์ทไม่สำเร็จ",
+                f"เปิด cockpit ตัวใหม่ไม่ได้:\n{e}\n\nปิด cockpit นี้เองแล้วรัน agent-takkub.bat",
             )
             return
         QCoreApplication.quit()

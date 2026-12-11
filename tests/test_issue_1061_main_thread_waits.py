@@ -74,22 +74,21 @@ def test_overage_refresh_never_waits_and_keeps_the_last_answer(monkeypatch):
 
 
 def test_input_lines_render_once_per_screen_change(monkeypatch):
-    session = pty_mod.PtySession.__new__(pty_mod.PtySession)
-    session.screen = pty_mod._DimAwareScreen(20, 3)
-    session._screen_lock = threading.Lock()
-    session._output_generation = 7
+    session = pty_mod.PtySession(cols=20, rows=5)
+    session._feed_and_log(b"typed \x1b[2mghost\x1b[0m")
     renders = []
-    real = pty_mod._safe_screen_display
+    real = session._display_lines_locked
 
-    def counting(screen, **kw):
-        renders.append(kw)
-        return real(screen, **kw)
+    def counting():
+        renders.append(None)
+        return real()
 
-    monkeypatch.setattr(pty_mod, "_safe_screen_display", counting)
+    monkeypatch.setattr(session, "_display_lines_locked", counting)
     first = session._input_lines()
+    assert first[0].rstrip() == "typed"  # faint ghost text blanked
     assert session._input_lines() == first
     assert session._input_lines() == first
     assert len(renders) == 1
-    session._output_generation = 8  # new PTY output
+    session._output_generation += 1  # new PTY output
     session._input_lines()
     assert len(renders) == 2

@@ -1072,3 +1072,94 @@ class TestAssignModelOverrideWithProviderOverride:
         )
         assert warning is not None
         assert "claude" in warning
+
+
+def test_failover_skips_a_gemini_with_no_login_on_this_machine_1083(monkeypatch):
+    """#1083: a queued task fell over to agy on a machine that never signed
+    in and sat on Google's OAuth menu. A provably logged-out gemini is not a
+    substitute; one whose keyring cannot be read still is."""
+    import sys
+
+    from agent_takkub import provider_config as pc
+    from agent_takkub import provider_usage
+
+    real = pc._known_logged_out_real
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(provider_usage, "_read_gemini_keyring_secret", lambda: None)
+    pc._LOGGED_OUT_CACHE.clear()
+    assert real("gemini") is True
+    assert real("cursor") is False and real("claude") is False
+
+    monkeypatch.setattr(pc, "_provider_available", lambda p: p in ("claude", "gemini", "codex"))
+    monkeypatch.setattr(pc, "_known_logged_out", real)
+    picked = pc.pick_substitute_provider({"claude"}, after="claude")
+    assert picked not in (None, "gemini", "claude")
+
+    monkeypatch.setattr(provider_usage, "_read_gemini_keyring_secret", lambda: "blob")
+    pc._LOGGED_OUT_CACHE.clear()
+    assert real("gemini") is False
+    pc._LOGGED_OUT_CACHE.clear()
+
+
+def test_logged_out_probe_needs_every_codex_home_empty_1083(monkeypatch, tmp_path):
+    """Proof only: an API key, a login in any account home or a custom
+    provider config all mean "not known logged out"."""
+    from pathlib import Path
+
+    from agent_takkub import codex_helper, user_profile
+    from agent_takkub import provider_config as pc
+
+    real = pc._known_logged_out_real
+    default, named = tmp_path / "default", tmp_path / "named"
+    default.mkdir()
+    named.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(codex_helper, "codex_home", lambda project="": default)
+    monkeypatch.setattr(
+        user_profile,
+        "profiles_for_provider",
+        lambda p: [
+            {"name": "default", "config_dir": "", "provider": p},
+            {"name": "work", "config_dir": str(named), "provider": p},
+        ],
+    )
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("CODEX_API_KEY", raising=False)
+
+    def probe() -> bool:
+        pc._LOGGED_OUT_CACHE.clear()
+        return real("codex")
+
+    assert probe() is True
+    (named / "auth.json").write_text("{}", encoding="utf-8")
+    assert probe() is False
+    (named / "auth.json").unlink()
+    (default / "config.toml").write_text('model_provider = "azure"', encoding="utf-8")
+    assert probe() is False
+    (default / "config.toml").unlink()
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    assert probe() is False
+
+
+def test_signed_out_configured_provider_is_substituted_except_for_lead_1083(monkeypatch):
+    from agent_takkub import provider_config as pc
+
+    monkeypatch.setattr(pc, "_provider_available", lambda p: p in ("claude", "codex", "cursor"))
+    monkeypatch.setattr(pc, "provider_for", lambda role, project=None: "codex")
+    monkeypatch.setattr(pc, "_known_logged_out", lambda p: p == "codex")
+    assert pc.effective_provider_for("backend") != "codex"
+    assert pc.provider_unavailable_substitution_info("backend")[0] == "codex"
+    assert pc.effective_provider_for("lead") == "codex"
+    assert "login" in pc.assign_provider_override_warning("codex")
+
+
+def test_a_login_wall_seen_on_screen_removes_the_provider_from_failover_1083(monkeypatch):
+    from agent_takkub import provider_config as pc
+
+    monkeypatch.setattr(pc, "_provider_available", lambda p: p in ("claude", "opencode", "cursor"))
+    assert pc.pick_substitute_provider({"claude"}, after="claude") == "opencode"
+    pc.mark_auth_failed("opencode")
+    assert pc.pick_substitute_provider({"claude"}, after="claude") == "cursor"
+    pc.mark_auth_failed("claude")
+    assert pc.pick_recovery_provider("claude", auth_failed=True) == "cursor"
+    assert pc.pick_recovery_provider("claude", auth_failed=False) == "claude"

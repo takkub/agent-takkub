@@ -29,7 +29,6 @@ def _make_window_stub() -> mw_mod.MainWindow:
     win.orch = MagicMock()
     win.orch._panes_by_project = {}
     win.orch.write_session_snapshot = MagicMock()
-    win.orch.write_resume_briefs = MagicMock()
     win._open_projects = MagicMock(return_value=["proj"])  # single tab: no confirm dialog
     win._save_window_state = MagicMock()
     win._persist_open_tabs = MagicMock()

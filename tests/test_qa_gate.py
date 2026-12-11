@@ -1603,6 +1603,48 @@ class TestLogStem:
         assert (log_dir / "typecheck-apps-admin-memory.log").exists()
 
 
+# ── #1093: a failed step must never end in GATE: PASS ───────────────────────
+
+
+def _swallowing_pnpm(tmp_path) -> str:
+    """Stand-in for pnpm's real behaviour: the script fails, but with bail off
+    (`npm_config_bail=false` and no overriding flag) `pnpm run` exits 0."""
+    fake = tmp_path / "fake_pnpm.py"
+    fake.write_text(
+        "import os, sys\n"
+        "bail = os.environ.get('npm_config_bail') != 'false'\n"
+        "sys.exit(1 if bail or '--config.bail=true' in sys.argv else 0)\n",
+        encoding="utf-8",
+    )
+    if os.name == "nt":
+        shim = tmp_path / "pnpm.cmd"
+        shim.write_text(f'@"{sys.executable}" "{fake}" %*\n', encoding="utf-8")
+    else:
+        shim = tmp_path / "pnpm"
+        shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+    return str(shim)
+
+
+@pytest.mark.parametrize("bail_key", ["npm_config_bail", "NPM_CONFIG_BAIL"])
+def test_step_exit_1_is_gate_fail_even_with_pnpm_bail_off(tmp_path, bail_key) -> None:
+    env = {**os.environ, bail_key: "false"}
+    step = qa_gate._run_step(
+        "test", [_swallowing_pnpm(tmp_path), "run", "test"], env, tmp_path, None
+    )
+    report = qa_gate.GateReport(steps=[step])
+
+    assert step.returncode == 1
+    assert "GATE: FAIL" in qa_gate.render_table(report)
+
+
+def test_step_exit_1_is_gate_fail(tmp_path) -> None:
+    cmd = [sys.executable, "-c", "raise SystemExit(1)"]
+    step = qa_gate._run_step("test", cmd, dict(os.environ), tmp_path, None)
+
+    assert "GATE: FAIL" in qa_gate.render_table(qa_gate.GateReport(steps=[step]))
+
+
 # ── #436: --auto picks the tier from the diff ────────────────────────────────
 
 
@@ -2008,3 +2050,17 @@ def test_auto_none_tier_skip_message_differs_from_style(repo):
     pytest_skip = next(s for s in report.steps if s.name == "pytest")
     assert "nothing to gate" in pytest_skip.detail
     assert "no logic changed" not in pytest_skip.detail
+
+
+@pytest.mark.parametrize("config", ["pnpm-workspace.yaml", ".npmrc"])
+def test_bail_false_project_fails_on_log_signature_and_warns(tmp_path, config):
+    """#1093: nested `pnpm run` under bail:false exits 0 — the log is the evidence."""
+    cmd = [sys.executable, "-c", "print('Tests:       7 failed, 1903 passed, 1910 total')"]
+    env = dict(os.environ)
+    (tmp_path / ".git").mkdir()
+    assert qa_gate._run_step("test", cmd, env, tmp_path, None).ok
+    (tmp_path / config).write_text("bail: false\n" if "yaml" in config else "bail=false\n")
+    step = qa_gate._run_step("test", cmd, env, tmp_path, None)
+    assert not step.ok
+    table = qa_gate.render_table(qa_gate.GateReport(steps=[step]))
+    assert "GATE: FAIL" in table and "bail:false" in table

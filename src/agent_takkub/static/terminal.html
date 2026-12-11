@@ -8,7 +8,7 @@
     html, body {
       margin: 0; padding: 0;
       height: 100%; width: 100%;
-      background: #0e0e10;
+      background: #0A0A0C;
       overflow: hidden;
     }
     #term {
@@ -19,11 +19,17 @@
     /* input-locked pane: thin amber top border as a passive "read-only" cue.
        Output still renders normally; only manual typing is blocked. */
     body.input-locked #term { box-shadow: inset 0 2px 0 0 #b45309; }
+    body.web-ui.input-locked #term { box-shadow: none; }
     /* xterm.js viewport scroll bar: subtle dark to match theme */
     .xterm-viewport::-webkit-scrollbar { width: 10px; }
     .xterm-viewport::-webkit-scrollbar-track { background: #18181b; }
     .xterm-viewport::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 5px; }
     .xterm-viewport::-webkit-scrollbar-thumb:hover { background: #52525b; }
+    /* light theme (setTermTheme) */
+    body.light, html.light { background: #FAFAFB; }
+    body.light .xterm-viewport::-webkit-scrollbar-track { background: #f4f4f5; }
+    body.light .xterm-viewport::-webkit-scrollbar-thumb { background: #d4d4d8; }
+    body.light .xterm-viewport::-webkit-scrollbar-thumb:hover { background: #a1a1aa; }
     #copy-toast {
       display: none; position: absolute; right: 12px; bottom: 12px;
       padding: 5px 9px; color: #e6e6e6; background: #27272a;
@@ -59,10 +65,10 @@
       allowProposedApi: true,
       windowsMode: false,  // we feed bytes already from a Windows pty, no normalisation
       theme: {
-        background: '#0e0e10',
+        background: '#0A0A0C',
         foreground: '#e6e6e6',
         cursor: '#facc15',
-        cursorAccent: '#0e0e10',
+        cursorAccent: '#0A0A0C',
         selectionBackground: '#3b82f6',
         black: '#1c1c20', red: '#ef4444', green: '#22c55e', yellow: '#facc15',
         blue: '#3b82f6', magenta: '#a855f7', cyan: '#22d3ee', white: '#e6e6e6',
@@ -71,6 +77,26 @@
         brightCyan: '#67e8f9', brightWhite: '#fafafa',
       },
     });
+
+    // Light variant. minimumContrastRatio makes xterm darken whatever a CLI
+    // prints in white / faint colours, for every provider.
+    const DARK_THEME = term.options.theme;
+    const LIGHT_THEME = {
+      background: '#FAFAFB', foreground: '#18181B', cursor: '#B45309',
+      cursorAccent: '#FAFAFB', selectionBackground: '#BFDBFE',
+      black: '#18181B', red: '#B91C1C', green: '#15803D', yellow: '#A16207',
+      blue: '#1D4ED8', magenta: '#7E22CE', cyan: '#0E7490', white: '#52525B',
+      brightBlack: '#6B6B74', brightRed: '#DC2626', brightGreen: '#166534',
+      brightYellow: '#854D0E', brightBlue: '#2563EB', brightMagenta: '#9333EA',
+      brightCyan: '#155E75', brightWhite: '#3F3F46',
+    };
+    window.setTermTheme = (light) => {
+      document.documentElement.classList.toggle('light', light);
+      document.body.classList.toggle('light', light);
+      term.options.theme = light ? LIGHT_THEME : DARK_THEME;
+      term.options.minimumContrastRatio = light ? 4.5 : 1;
+    };
+    if (location.hash === '#light') window.setTermTheme(true);
 
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -363,7 +389,7 @@
     // zoom land on the same values.
     const FONT_MIN_PT = 8;
     const FONT_MAX_PT = 24;
-    const DEFAULT_FONT_PT = 10;  // matches the initial fontSize:13 above
+    let DEFAULT_FONT_PT = 10;  // matches the initial fontSize:13 above (web chrome: termSetDefaultPt)
     const PT_TO_PX = 1.333;
     let currentFontPt = DEFAULT_FONT_PT;
 
@@ -483,6 +509,8 @@
     window.termFit = function () {
       fit.fit();
     };
+
+    window.termSetDefaultPt = function (pt) { DEFAULT_FONT_PT = pt; };
 
     window.termSetFontSize = function (px) {
       term.options.fontSize = px;

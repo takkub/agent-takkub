@@ -54,7 +54,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "agent_takkub.spawn_engine",
         "CLI_BIN_DIR",
     ): "Read-only CLI bin directory for spawned subprocesses",
-    ("agent_takkub.vault_graph", "REPO_ROOT"): "Read-only cockpit repository reference",
     ("agent_takkub.vault_mirror", "REPO_ROOT"): "Read-only cockpit repository reference",
     ("agent_takkub.update_helper", "REPO_ROOT"): "Read-only repository root for update checks",
     ("agent_takkub.update_panel", "REPO_ROOT"): "Read-only repository root for update UI",

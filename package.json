@@ -1,12 +1,20 @@
 {
   "name": "agent-takkub",
-  "version": "2.2.71",
-  "description": "Desktop cockpit for orchestrating a team of Claude Code agents (Windows + macOS). Install globally: npm i -g agent-takkub",
+  "version": "2.3.0",
+  "description": "An AI dev team in one desktop cockpit: a Lead agent runs Claude, Codex, Gemini, OpenCode and Cursor agents side by side (Windows + macOS).",
   "keywords": [
+    "ai-agents",
+    "multi-agent",
+    "agent-orchestration",
+    "orchestrator",
     "claude",
     "claude-code",
-    "ai-agents",
-    "agent-orchestration",
+    "codex",
+    "gemini",
+    "opencode",
+    "cursor",
+    "terminal",
+    "pyqt",
     "cockpit",
     "desktop",
     "cli",
@@ -45,6 +53,5 @@
   "engines": {
     "node": ">=18"
   },
-  "engines-note": "This floor is for agent-takkub itself. The OPTIONAL graft code-intelligence feature (installed separately via `takkub doctor --fix`, not an npm dependency of this package) needs Node >=20 — see README's Requirements section. Not raised here because it would force the >=20 floor onto every user even though graft stays off until explicitly enabled.",
   "license": "MIT"
 }

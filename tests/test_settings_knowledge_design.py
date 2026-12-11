@@ -13,8 +13,7 @@ covers that control, unchanged from when it lived on its own tab).
 Offscreen QPA (session-scoped QApplication from tests/conftest.py), same
 "tofu" widget-property + `thread.wait()` + `QCoreApplication.processEvents()`
 style `test_core_v2_settings.py` used for its own (now-removed) worker-thread
-buttons. Every network/subprocess-touching function (`doctor.check_graft`,
-`PenpotClient.get_profile`, `detect_storybook`, `integration_config_status`)
+buttons. Every network/subprocess-touching function (`PenpotClient.get_profile`, `detect_storybook`, `integration_config_status`)
 is monkeypatched to a fake — no test here ever makes a real socket/subprocess
 call. Every view attribute (`_kd_*`) lives directly on the `SettingsWindow`
 instance regardless of which tab is currently visible, so tests reach them
@@ -209,21 +208,9 @@ class TestKnowledgeView:
     def test_refresh_uses_fakes_never_touches_subprocess_or_network(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from agent_takkub import doctor
         from agent_takkub.core.brain import store as brain_store_mod
 
         monkeypatch.setattr(brain_store_mod.BrainStore, "load_active", lambda self: [1, 2, 3])
-        monkeypatch.setattr(doctor, "check_obsidian", lambda: [])
-        monkeypatch.setattr(
-            doctor,
-            "check_graft",
-            lambda: [
-                doctor.Finding("graft", "cli", doctor.Status.OK, "1.2.3 /usr/bin/graft"),
-                doctor.Finding(
-                    "graft", "store-size", doctor.Status.OK, "2 live store(s), 4 MB total"
-                ),
-            ],
-        )
 
         dlg = settings_window.SettingsWindow(
             project="agent-takkub", initial_view=settings_window.VIEW_KNOWLEDGE
@@ -232,8 +219,9 @@ class TestKnowledgeView:
         _wait(dlg._kd_knowledge_thread)
 
         assert "3 record" in dlg._kd_knowledge_rows["Brain"][1].text()
-        assert "2 live store" in dlg._kd_knowledge_rows["Graft"][1].text()
         assert "OpenViking" not in dlg._kd_knowledge_rows  # dropped — product withdrew it
+        assert "Graft" not in dlg._kd_knowledge_rows  # removed 2026-12-09
+        assert "Obsidian" not in dlg._kd_knowledge_rows  # removed 2026-12-09
         dlg.deleteLater()
 
 

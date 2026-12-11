@@ -123,7 +123,7 @@ _W_IMPORTANCE = 0.3
 # out, i.e. the recall delivered nothing and still held the GIL beside a
 # spawn. Record content is immutable once written, so its tokens are kept;
 # a cold pass sleeps briefly every few records so the GUI thread is not
-# queued behind it (same reasoning as `graft_autobuild._yield_gil`, #973).
+# queued behind it (#973).
 _TOKEN_CACHE: dict[str, list[str]] = {}
 _TOKEN_CACHE_MAX = 20_000
 _COLD_YIELD_EVERY = 16

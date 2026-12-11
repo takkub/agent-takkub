@@ -1207,6 +1207,10 @@ def build_actions(checks: list[Check]) -> list[str]:
     steps: list[str] = []
 
     logs = by_key.get("logs")
+    logs_other = by_key.get("logs_other")
+    if logs_other is not None and logs_other.status == "attention":
+        if logs is None or logs.status != "attention" or (logs_other.data or {}).get("severe"):
+            logs = logs_other
     if logs is not None and logs.status == "attention":
         severe = bool((logs.data or {}).get("severe"))
         if severe:
@@ -1285,6 +1289,15 @@ def run_maintenance(
         checks.append(Check("dependabot", _DA_TITLE, "skip", "ข้าม (--no-net)"))
         checks.append(Check("secret_scanning", _SS_TITLE, "skip", "ข้าม (--no-net)"))
     checks.append(scan_events(log_path or EVENTS_LOG, since_hours=since_hours))
+    # A dev checkout's log holds almost nothing: the day's real work runs in
+    # the installed cockpit (2026-12-09: dev 2 stalls, installed 300 in 2.6 h).
+    # Read the paired log too — read-only — so the sweep cannot miss it.
+    other_log = _other_cockpit_events_log(EVENTS_LOG) if log_path is None else None
+    if other_log is not None and other_log.is_file():
+        other = scan_events(other_log, since_hours=since_hours)
+        other.key = "logs_other"
+        other.title = f"Log ของ cockpit อีกตัวบนเครื่องนี้ ({other_log.parent.parent})"
+        checks.append(other)
     checks.append(check_local_issue_backlog())
     checks.append(
         check_lead_noise(

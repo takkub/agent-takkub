@@ -9,14 +9,6 @@ requiring per-project `.claude/settings.json` edits:
     every pane via `runtime/shared-mcp.json` so smoke tests, UX checks,
     and crawls are available from any project's Lead without per-project
     wiring.
-  * **graft** — a code-intelligence MCP (symbol search / call-graph /
-    file-API skeletons over the project's `graft/` graph) is injected the
-    same way, into every role that reads code (see `_ROLE_MCP_POLICY`).
-    Separate dict/functions from the browser MCPs (`GRAFT_MCP`,
-    `ensure_graft_mcp`, `warm_graft_mcp`) so browser-MCP tests/behavior
-    stay untouched, but the same protection (can't be overridden/removed
-    via `add_mcp_server`/`remove_mcp_server`, wins over a same-named user
-    MCP) applies via `MANAGED_MCP_NAMES`.
   * **User MCPs** — allowlisted entries from the user's own `~/.claude.json`
     mcpServers are merged into `runtime/shared-mcp.json` so every cockpit
     pane inherits them automatically without manual setup. Browser MCPs
@@ -47,9 +39,7 @@ from datetime import datetime
 
 from ._win_console import SUBPROCESS_NO_WINDOW
 from .config import RUNTIME_DIR
-from .graft_store import graft_cli_path, graph_store_dir, has_completed_build, staging_dir_for
 from .pane_tools_policy import effective_mcps
-from .worktree_manager import worktree_root
 
 _log = logging.getLogger(__name__)
 
@@ -127,46 +117,6 @@ BROWSER_MCPS: dict = {
     },
 }
 
-
-# graft (https://github.com/NanoNets/graft) — code-intelligence MCP: symbol
-# search, call-graph tracing, and per-file API skeletons over the project's
-# prebuilt `graft/` graph. Same rationale as BROWSER_MCPS (vanilla npx-stdio,
-# no auth, so cockpit hard-codes it rather than asking each project to wire
-# it up), but kept as its OWN dict/functions rather than folded into
-# BROWSER_MCPS: `ensure_browser_mcps()` writes EXACTLY BROWSER_MCPS's names
-# on a fresh install and tests assert that — mixing graft in would break
-# that invariant for a tool that isn't a browser.
-#
-# `graft mcp` serves the graph over stdio. `GRAFT_MCP` below holds the bare
-# template with NO `--dir`; `browser_profile_mcp_config_path` templates a
-# per-pane `--dir <store>` in front of the `mcp` subcommand at spawn time
-# (mirroring its browser-profile `--user-data-dir` dance), where *store* is
-# `graft_store.graph_store_dir(<pane's own cwd>)` — the SAME external,
-# hash-keyed location `graft_autobuild.py` builds into (#146 follow-up: the
-# graph must never live inside the target repo, see graft_store.py's module
-# docstring). A pane whose provider bridge has no cwd to template with (or
-# whose role has no cwd-aware bridge) falls back to the untemplated form,
-# which resolves relative to npx's inherited cwd same as before.
-#
-# Confirmed empirically 2026-08-05 (this task, direct stdio JSON-RPC probe):
-# `graft mcp` pointed at a store with no graph built yet does NOT crash or
-# hang — a tool call returns a graceful "no matching nodes ... try `graft
-# build`" text result (isError: false). So a project that hasn't run `graft
-# build` yet just gets empty-but-valid answers, never a wedged/crashed pane.
-#
-# Pinned to the version docs/audit/2026-08-05-graft-pilot.md evaluated —
-# see _PLAYWRIGHT_MCP_VERSION's comment above for why pinning (not @latest)
-# matters for cold-npx-spawn latency.
-_GRAFT_MCP_VERSION = "0.8.2"
-
-GRAFT_MCP: dict = {
-    "graft": {
-        "type": "stdio",
-        "command": "npx",
-        "args": ["-y", f"@nanonets/graft@{_GRAFT_MCP_VERSION}", "mcp"],
-        "env": {},
-    },
-}
 
 # How long a warm-up subprocess may run before it is killed. The point of the
 # warm is the npx CACHE, and populating that means a cold first run downloads
@@ -259,30 +209,6 @@ def warm_browser_mcps() -> None:
             name=f"warm-{name}",
             daemon=True,
         ).start()
-
-
-def warm_graft_mcp() -> None:
-    """Pre-warm the npx cache for the graft MCP at cockpit boot — same
-    rationale and same TAKKUB_SKIP_MCP_WARM guard as `warm_browser_mcps`
-    (avoid first-call npx/registry latency blowing past a provider's MCP
-    startup window). Kept as its own function so #91's browser-warm
-    regression tests (asserting exactly 2 spawned processes) stay accurate.
-    """
-    if os.environ.get("TAKKUB_SKIP_MCP_WARM", "").strip() not in ("", "0"):
-        _log.debug("warm_graft_mcp: skipped (TAKKUB_SKIP_MCP_WARM set)")
-        return
-
-    npx = shutil.which("npx")
-    if npx is None:
-        _log.debug("warm_graft_mcp: npx launcher not found on PATH")
-        return
-
-    threading.Thread(
-        target=_warm_mcp_process,
-        args=("graft", [npx, *GRAFT_MCP["graft"]["args"]]),
-        name="warm-graft",
-        daemon=True,
-    ).start()
 
 
 def shared_mcp_config_path() -> str | None:
@@ -434,32 +360,6 @@ def browser_profile_mcp_config_path_readonly(
     return SHARED_MCP_FILE.parent / _templated_config_filename(base_role, shard_idx, project)
 
 
-def _main_checkout_equivalent(target: pathlib.Path, wt_root: pathlib.Path) -> pathlib.Path | None:
-    """The directory in the MAIN checkout that corresponds to *target*, a
-    path inside a linked git worktree under *wt_root*; None when it cannot
-    be worked out. Read from the worktree's `.git` FILE
-    (``gitdir: <main>/.git/worktrees/<name>``) — no git subprocess, this runs
-    on the spawn path."""
-    top = target
-    while top != wt_root and wt_root in top.parents:
-        if (top / ".git").is_file():
-            break
-        top = top.parent
-    else:
-        return None
-    try:
-        line = (top / ".git").read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return None
-    if not line.startswith("gitdir:"):
-        return None
-    gitdir = pathlib.Path(line[len("gitdir:") :].strip())
-    if gitdir.parent.name != "worktrees" or gitdir.parent.parent.name != ".git":
-        return None
-    main = gitdir.parent.parent.parent / target.relative_to(top)
-    return main if main.is_dir() else None
-
-
 def browser_profile_mcp_config_path(
     base_role: str, shard_idx: int | None, project: str, cwd: str | None = None
 ) -> str | None:
@@ -469,33 +369,6 @@ def browser_profile_mcp_config_path(
         per-pane user-data-dir — via that browser's own profile flag
         (``--user-data-dir`` for playwright, ``--userDataDir`` for
         chrome-devtools);
-      * the graft MCP (if present for this role) gets a per-pane ``--dir
-        <store>`` pointed at *cwd*'s own externalized graph store (#146
-        follow-up — see ``graft_store.py``'s module docstring for why the
-        graph must never live inside the target repo) — but ONLY once that
-        store holds a COMPLETED build. Otherwise the server is dropped from
-        this pane's config entirely (H3, 2026-08-05 cross-OS audit): the
-        graft MCP's own server-instruction block tells an agent "this repo
-        is indexed... prefer these tools over grep/read", and an unbuilt or
-        CLI-missing store answers every query with a graceful-looking empty
-        result — an agent following those instructions treats that as proof
-        a symbol doesn't exist instead of "not indexed yet". Same gate drops
-        it for a worktree-isolated pane's cwd (M3): `graft_autobuild.py`
-        never builds a worktree checkout's graph (see that module's
-        docstring), so injecting the server there would ALWAYS hit this
-        same false-negative trap, for the pane's entire lifetime.
-
-        The templated args ALSO carry the persistent staging mirror
-        (`graft_store.staging_dir_for(cwd)`) as the explicit positional
-        `dir` after `mcp` (H1 follow-up, 2026-08-06) — without it, `graft
-        mcp` defaults that root to "." (the pane's own, unfiltered cwd), and
-        graft's own per-query freshness check (`ensureFreshGraph`) then
-        rebuilds the graph from THAT unfiltered root on literally the pane's
-        first tool call, re-inflating the store with everything
-        `graft_autobuild.py`'s git-nonignored staging was built to keep out.
-        See `graft_store.staging_dir_for`'s docstring for the full mechanism
-        and `graft_autobuild.py`'s module docstring for how this was found.
-
     Browser-profile wins:
 
       * the browser **remembers its session/cookies across runs** instead of
@@ -508,16 +381,14 @@ def browser_profile_mcp_config_path(
     The browser profile dir is keyed per (project, base_role[, shard], browser).
     ``shard_idx`` is None for a normal (non-fan-out) pane and an int for a shard,
     which is the only difference between the two callers — both get a persistent
-    isolated profile. The graft store, by contrast, is keyed by *cwd* itself
-    (``graft_store.graph_store_dir``) — a pane's code graph is a property of
-    which directory it's reading, not of which role/shard is reading it, so two
-    roles sharing one cwd correctly share one store.
+    isolated profile. *cwd* is accepted for the callers that pass it and is
+    not used.
 
     Other MCPs pass through untouched. Returns the path to a generated
     ``shared-mcp-<project>-<role>[-shard<N>].json``; falls back to the plain
-    role-variant path when there is nothing to template (no browser MCP and no
-    graft-with-cwd for this role) or on any read/write error (an untemplated
-    config still beats no MCPs at all).
+    role-variant path when there is nothing to template (no browser MCP for
+    this role) or on any read/write error (an untemplated config still beats
+    no MCPs at all).
     """
     base_path = shared_mcp_config_path_for_role(base_role)
     if base_path is None:
@@ -528,8 +399,7 @@ def browser_profile_mcp_config_path(
         return base_path
     servers = data.get("mcpServers") or {}
     browser_names = [n for n in servers if n in _BROWSER_MCP_NAMES]
-    has_graft = "graft" in servers and cwd
-    if not browser_names and not has_graft:
+    if not browser_names:
         return base_path  # nothing this role's config needs templated
 
     # Sanitize the project namespace for use in file/dir names.
@@ -576,57 +446,6 @@ def browser_profile_mcp_config_path(
 
         cfg["args"] = new_args
         servers[name] = cfg
-
-    if has_graft:
-        target = pathlib.Path(cwd)
-        store = graph_store_dir(target)  # normalizes/expands/resolves internally
-        under_worktree = False
-        try:
-            resolved_target = target.expanduser().resolve()
-            wt_root = worktree_root(project).resolve()
-            under_worktree = resolved_target == wt_root or wt_root in resolved_target.parents
-        except OSError:
-            pass
-        if under_worktree:
-            # A worktree checkout has no graph of its own (never built — M3),
-            # but the checkout it was cut from does. Serve THAT graph: the
-            # pane gets a map of the code as it was when its branch started
-            # (2026-11-10 audit: writers work in worktrees, so the roles
-            # graft was meant for never had it — 13 calls in 90 days).
-            main = _main_checkout_equivalent(resolved_target, wt_root)
-            if main is not None:
-                target = main
-                store = graph_store_dir(target)
-                under_worktree = False
-        if under_worktree or graft_cli_path() is None or not has_completed_build(store):
-            # H3/M3: never hand an agent a graft MCP that can only answer
-            # graceful-but-wrong empties — see the docstring above. The
-            # store itself (and its manifest) is entirely `_run_build`'s
-            # responsibility (`graft_autobuild.py`); by the time
-            # `has_completed_build` is true, both already exist.
-            del servers["graft"]
-        else:
-            cfg = dict(servers["graft"])
-            args = list(cfg.get("args") or [])
-            if "--dir" not in args:  # idempotent — already templated
-                # Global `--dir` must precede the subcommand (verified against
-                # the real CLI, see graft_store.py) — insert right before "mcp"
-                # rather than appending blindly, so future extra subcommand
-                # args stay in the right position.
-                try:
-                    idx = args.index("mcp")
-                    args = [*args[:idx], "--dir", str(store), *args[idx:]]
-                except ValueError:
-                    args = [*args, "--dir", str(store)]
-                # Positional `dir` after "mcp": the persistent, git-filtered
-                # staging mirror — NOT *cwd* itself (H1 follow-up, 2026-08-06,
-                # see this function's docstring + graft_store.staging_dir_for).
-                # Without this, `graft mcp`'s default `dir="."` resolves to
-                # *cwd* and every query's freshness check rebuilds unfiltered
-                # from it.
-                args = [*args, str(staging_dir_for(target))]
-                cfg["args"] = args
-                servers["graft"] = cfg
 
     # #281: applied again here, not only in the role-variant writer, so a
     # variant file left on disk from before this fix (they are only rewritten
@@ -736,52 +555,16 @@ def ensure_browser_mcps() -> tuple[bool, str]:
     return True, f"updated browser MCPs: {', '.join(changed)}"
 
 
-def ensure_graft_mcp() -> tuple[bool, str]:
-    """Merge GRAFT_MCP into runtime/shared-mcp.json if not already present.
-    Idempotent — safe to call on every cockpit launch. Mirrors
-    `ensure_browser_mcps` (same two startup states: file missing / already
-    up to date), kept as a separate function so browser-MCP tests keep
-    asserting `ensure_browser_mcps()` writes EXACTLY BROWSER_MCPS's names.
-
-    Returns (ok, message) for logging only; failure is non-fatal — panes
-    still spawn, graft just won't be available until the file is healed.
-    """
-    config: dict = {}
-    if SHARED_MCP_FILE.is_file():
-        try:
-            config = json.loads(SHARED_MCP_FILE.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return False, f"could not parse {SHARED_MCP_FILE}; leaving as-is"
-    servers = config.setdefault("mcpServers", {})
-    changed = []
-    for name, server_cfg in GRAFT_MCP.items():
-        desired = json.loads(json.dumps(server_cfg))  # deep copy
-        if servers.get(name) != desired:
-            servers[name] = desired
-            changed.append(name)
-    if not changed:
-        _write_role_variants()
-        return True, "graft MCP already present"
-    try:
-        SHARED_MCP_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _write_private_mcp_json(SHARED_MCP_FILE, config)
-    except OSError as e:
-        return False, f"could not write {SHARED_MCP_FILE}: {e}"
-    _write_role_variants()
-    return True, f"updated graft MCP: {', '.join(changed)}"
-
-
 # Browser MCP names are force-injected by ensure_browser_mcps() with pinned
 # versions and specific flags.  User copies of the same names are skipped so
 # cockpit's version always wins.
 _BROWSER_MCP_NAMES = frozenset(BROWSER_MCPS.keys())
 
-# Every cockpit-managed dev-tool MCP name (browser MCPs + graft) — the union
-# used for override/removal protection and for skipping a same-named user
-# MCP. `_BROWSER_MCP_NAMES` alone stays browser-only on purpose (it also
-# drives the --user-data-dir profile-isolation loop, which graft has no
-# use for), so this is a separate, wider set rather than an in-place edit.
-MANAGED_MCP_NAMES: frozenset[str] = _BROWSER_MCP_NAMES | frozenset(GRAFT_MCP.keys())
+# Every cockpit-managed dev-tool MCP name — used for override/removal
+# protection and for skipping a same-named user MCP. Today that is the
+# browser MCPs only; kept as its own name because callers mean "managed",
+# not "browser".
+MANAGED_MCP_NAMES: frozenset[str] = _BROWSER_MCP_NAMES
 
 # Explicit allowlist of user MCP names that are safe to copy into
 # runtime/shared-mcp.json by default.  Criteria: stdio servers with no
@@ -872,18 +655,13 @@ def _forget_user_mcp_merged(name: str) -> None:
 #
 # Policy rationale:
 #   - lead: orchestrator only — delegates code-reading + UI work, no direct
-#     browser/graft use.
+#     browser use.
 #   - qa: smoke + e2e tests need playwright/chrome-devtools.
 #   - critic: visual review reads shots, may inspect runtime DOM.
 #   - designer: visual review only.
-#   - reviewer/frontend/backend/mobile/devops: no MCP by default. They had
-#     graft from 2026-08-05 to #1077 (2026-12-01): over 30 days it was called
-#     25 times in 15 of 1,810 code-navigating Claude sessions and 0 times in
-#     274 codex rollouts, while every pane paid its server process, ~900
-#     prompt tokens per turn and the graph build. It is opt-in now:
-#     `takkub mcp allow --role <role> graft` (a pane-tools.json override).
+#   - reviewer/frontend/backend/mobile/devops: no MCP by default.
 #   - codex (the role slot, not the provider): provider-native pane, not a
-#     code-reading role itself — unchanged, no graft.
+#     code-reading role itself — no MCP.
 #   - Gemini currently has no safe session-scoped MCP adapter (#103) and
 #     keeps its existing fallback regardless of what's in this table.
 # obsidian-vault removed from every role 2026-07-02: the claude-obsidian
@@ -903,20 +681,6 @@ _ROLE_MCP_POLICY: dict[str, frozenset[str]] = {
     "devops": frozenset(),
     "codex": frozenset(),
 }
-
-
-def graft_granted_to_any_role() -> bool:
-    """True when at least one role's effective MCP policy contains `graft`
-    (a `pane-tools.json` override — no role has it by default since #1077).
-    The graph build, its staging mirror and the CLI auto-install only run
-    while this holds. Never raises."""
-    try:
-        from .roles import all_role_names
-
-        names = set(_ROLE_MCP_POLICY) | set(all_role_names())
-        return any("graft" in (role_mcp_allowlist(r) or ()) for r in names)
-    except Exception:
-        return False
 
 
 # #281: npx consults the npm registry on every launch to resolve a package
@@ -1018,7 +782,7 @@ def add_mcp_server(name: str, cfg: dict, force: bool = False) -> bool:
            write despite secrets (for user opt-ins).
 
     Returns True on success, False on validation/I/O error.
-    Blocks MANAGED_MCP_NAMES (browser MCPs + graft) from being overwritten
+    Blocks MANAGED_MCP_NAMES (the browser MCPs) from being overwritten
     (always returns False). Never raises.
     """
     from .pane_tools_policy import _validate_name
@@ -1055,7 +819,7 @@ def add_mcp_server(name: str, cfg: dict, force: bool = False) -> bool:
 def remove_mcp_server(name: str) -> bool:
     """Remove an MCP server from the master shared-mcp.json.
 
-    Blocks removal of managed MCPs (browser MCPs + graft) — returns False
+    Blocks removal of managed MCPs (the browser MCPs) — returns False
     without modifying the file.
     Returns True on success, False on I/O error or if name not found.
     Never raises.
@@ -1459,7 +1223,7 @@ def ensure_user_mcps() -> tuple[bool, str]:
     pruned: list[str] = []
     for name in list(servers.keys()):
         if name in MANAGED_MCP_NAMES:
-            continue  # managed by ensure_browser_mcps/ensure_graft_mcp; never touch
+            continue  # managed by ensure_browser_mcps; never touch
         if name in to_merge or name not in merged_before:
             continue
         del servers[name]

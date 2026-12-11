@@ -322,9 +322,6 @@ class TestRestartReleasesPortFile:
         win.orch.write_session_snapshot = MagicMock(
             side_effect=lambda: call_order.append("write_session_snapshot")
         )
-        win.orch.write_resume_briefs = MagicMock(
-            side_effect=lambda: call_order.append("write_resume_briefs")
-        )
 
         monkeypatch.setenv("TAKKUB_PORT_FILE", str(tmp_path / "port"))
         monkeypatch.setattr(up_mod, "QCoreApplication", MagicMock())

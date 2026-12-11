@@ -261,7 +261,9 @@ _KEYCHAIN_SERVICE = "Claude Code-credentials"
 def _read_keychain_credentials() -> str | None:
     """Return the raw credentials JSON from the macOS login Keychain, or None.
 
-    No-op (returns None) off macOS, or when `security` / the entry is absent.
+    No-op (returns None) off macOS, or when `security` says the entry is
+    absent (exit 44). A failed read (timeout, locked, denied) returns "" —
+    just as falsy, but not proof that nobody is signed in.
     Read-only: we never write the Keychain, so Claude Code's own credential
     management is never disturbed.
     """
@@ -278,9 +280,10 @@ def _read_keychain_credentials() -> str | None:
             creationflags=SUBPROCESS_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
+        return ""
+    if proc.returncode == 44:  # errSecItemNotFound
         return None
-    blob = proc.stdout.strip()
-    return blob if proc.returncode == 0 and blob else None
+    return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
 def _has_access_token(raw: dict[str, Any]) -> bool:

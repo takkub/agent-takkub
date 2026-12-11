@@ -41,7 +41,7 @@ def make_knowledge_id(project_id: str, source: str, kind: str, text: str) -> str
     size; short enough to stay readable in frontmatter/filenames/log
     lines). Deterministic: the same four inputs always produce the same
     id, on any machine, on any restart — that determinism IS the
-    persistent-dedup primitive (`obsidian_dedup` looks records up by it).
+    stable id of the note.
     """
     h = content_hash(text)
     digest = hashlib.sha256(f"{project_id}|{source}|{kind}|{h}".encode()).hexdigest()

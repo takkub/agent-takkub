@@ -29,7 +29,6 @@ def orch(qapp: QCoreApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     o = Orchestrator()
     o.shutdown_timers()
     o._notify_lead = MagicMock()
-    o._write_hot_md = MagicMock()
     return o
 
 

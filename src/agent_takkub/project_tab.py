@@ -35,7 +35,7 @@ from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
-from . import cockpit_theme
+from . import cockpit_theme, web_chrome
 from .agent_pane import AgentPane
 from .pane_provider_label import tab_label_with_model
 from .project_explorer import ProjectExplorer
@@ -155,6 +155,8 @@ class ProjectTab(QWidget):
         self.pane_tabs.setTabsClosable(True)
         self.pane_tabs.setStyleSheet(_pane_tabs_qss())
         self.pane_tabs.tabCloseRequested.connect(self._on_pane_tab_close)
+        self._web_chrome = False
+        self.set_web_chrome(web_chrome.active())
         self.pane_tabs.currentChanged.connect(self._on_pane_tab_changed)
 
         self.teammate_panes: dict[str, AgentPane] = {}
@@ -219,6 +221,14 @@ class ProjectTab(QWidget):
     # ------------------------------------------------------------------
     # pane tabs
     # ------------------------------------------------------------------
+    def set_web_chrome(self, on: bool) -> None:
+        """Web chrome draws the pane tab row: hide Qt's tab bar + corner."""
+        self.pane_tabs.tabBar().setVisible(not on)
+        corner = self.pane_tabs.cornerWidget(Qt.Corner.TopRightCorner)
+        if corner is not None:
+            corner.setVisible(not on)
+        self._web_chrome = on
+
     def mount_usage_widget(self, widget: QWidget) -> None:
         """Park the usage-corner widget (token meter + performance chip) in
         the top-right corner of pane_tabs.
@@ -229,7 +239,7 @@ class ProjectTab(QWidget):
         corner when setCornerWidget is called on a new QTabWidget.
         """
         self.pane_tabs.setCornerWidget(widget, Qt.Corner.TopRightCorner)
-        widget.show()
+        widget.setVisible(not self._web_chrome)
 
     def attach_lead(self, lead_pane: AgentPane) -> None:
         """Insert the Lead pane as the first (non-closable) tab. Idempotent

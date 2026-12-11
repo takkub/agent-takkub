@@ -1,0 +1,29 @@
+/* Layout for the web Backlog board; tokens/components come from ui.css */
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg,#0C0C0E)}
+#root{width:100vw;height:100vh;display:flex;flex-direction:column;overflow:hidden;user-select:none;-webkit-user-select:none}
+#hd{padding:14px 18px;border-bottom:1px solid var(--bd);flex:none;gap:12px}
+#hd .in{width:240px}
+#hd input{background:transparent;border:0;outline:0;flex:1;min-width:0;user-select:text}
+#hd .bar{width:90px;flex:none}
+#bd{display:flex;flex:1;min-height:0}
+#board{flex:1;min-width:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:16px 18px;overflow:hidden}
+.col{display:flex;flex-direction:column;gap:10px;min-height:0}
+.col .cl{display:flex;flex-direction:column;gap:8px;overflow-y:auto;min-height:0;padding:2px 4px 2px 2px}
+.bc{display:flex;flex-direction:column;gap:7px;text-align:left;width:100%;cursor:pointer;color:var(--tx);border:1px solid var(--bd)}
+.bc:hover{border-color:var(--bd2)}
+.bc.sel{border-color:var(--sel);background:var(--selbg)}
+.bc.dn{opacity:.72}
+.bc .tt{font-weight:600;line-height:1.4;word-break:break-word}
+.bc .sb{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx2)}
+.bc .sb.rs{color:var(--warn)}
+#side{width:360px;flex:none;border-left:1px solid var(--bd);padding:16px 18px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+#side .dtx{flex:1;min-height:0;overflow-y:auto;white-space:pre-wrap;word-break:break-word;line-height:1.55;user-select:text;-webkit-user-select:text}
+#side .mg{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
+#side .mg span.v{word-break:break-all}
+#ft{padding:12px 18px;border-top:1px solid var(--bd);flex:none;gap:10px}
+.chk{display:inline-flex;align-items:center;gap:9px;cursor:pointer;background:transparent;border:0;color:var(--tx);padding:2px 0}
+button:focus-visible,input:focus-visible{outline:0;box-shadow:inset 0 0 0 2px var(--sel)}
+.emp{color:var(--tx3);padding:14px 4px;font-size:12.5px}
+.col .cl::-webkit-scrollbar,#side .dtx::-webkit-scrollbar{width:10px}
+.col .cl::-webkit-scrollbar-track,#side .dtx::-webkit-scrollbar-track{background:transparent}
+.col .cl::-webkit-scrollbar-thumb,#side .dtx::-webkit-scrollbar-thumb{background:var(--bd2);border-radius:5px}

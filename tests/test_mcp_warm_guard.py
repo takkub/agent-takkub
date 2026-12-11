@@ -142,25 +142,3 @@ class TestWarmFailuresAreVisible:
             sdt.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
         )
         sdt._warm_mcp_process("graft", ["npx"])  # must not raise
-
-    def test_graft_warm_uses_the_shared_helper_with_the_real_cap(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.delenv("TAKKUB_SKIP_MCP_WARM", raising=False)
-        monkeypatch.setattr(
-            sdt, "threading", type("FakeThreadingModule", (), {"Thread": _SyncThread})
-        )
-        seen: list[dict] = []
-
-        def _fake_run(argv, **kwargs):
-            seen.append({"argv": argv, **kwargs})
-            return subprocess.CompletedProcess(argv, 0)
-
-        monkeypatch.setattr(sdt.subprocess, "run", _fake_run)
-        monkeypatch.setattr(sdt.shutil, "which", lambda name: "/usr/bin/npx")
-
-        sdt.warm_graft_mcp()
-
-        assert len(seen) == 1
-        assert seen[0]["timeout"] == sdt._MCP_WARM_TIMEOUT_S
-        assert "mcp" in seen[0]["argv"]

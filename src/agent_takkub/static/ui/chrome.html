@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>cockpit</title>
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="chrome.css">
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script src="icons.js"></script>
+</head>
+<body>
+<div id="root" class="cp">
+  <div id="main">
+    <aside id="rail"></aside>
+    <main id="center">
+      <div id="tabs"></div>
+      <div id="hdr"></div>
+      <div id="slotwrap"><div id="slot"></div></div>
+      <div id="comp" data-anchor="comp">
+        <div id="chips"></div>
+        <div id="qcard"></div>
+        <div id="inrow">
+          <textarea id="ta" class="in ta" rows="1" spellcheck="false"></textarea>
+          <div class="c" id="inbtns"></div>
+        </div>
+      </div>
+    </main>
+    <aside id="tasks"></aside>
+  </div>
+  <div id="gr" class="gut" data-split="rail" title="ลากเพื่อปรับความกว้าง · ดับเบิลคลิกเพื่อคืนค่า"></div>
+  <div id="gt" class="gut" data-split="tasks" title="ลากเพื่อปรับความกว้าง · ดับเบิลคลิกเพื่อคืนค่า"></div>
+  <footer id="foot"></footer>
+  <div id="pop"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="chrome.js"></script>
+</body>
+</html>

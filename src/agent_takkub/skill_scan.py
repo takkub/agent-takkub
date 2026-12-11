@@ -52,7 +52,7 @@ class SkillInfo:
 
 
 def _parse_frontmatter(text: str) -> dict:
-    """Same tolerant `---\\nyaml\\n---` split as design_review_html/vault_graph
+    """Same tolerant `---\\nyaml\\n---` split as design_review_html
     use for markdown front matter. Never raises — malformed YAML -> {}."""
     if not text.startswith("---"):
         return {}

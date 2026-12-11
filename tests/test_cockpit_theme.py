@@ -323,13 +323,14 @@ class TestThemeVariants:
             for tone in ("muted", "gold"):
                 assert (nav_dir / f"nav-{base}-{tone}-light.svg").exists(), f"{base}-{tone}"
 
-    def test_accent_is_indigo_not_gold(self) -> None:
-        """2026-09-08 redesign: the gold `#E3B341`/`#a87b16` (dark/light)
-        accent and its "muddy mustard" light-mode darkening were replaced
-        with Indigo. Pins the exact hex so a future edit can't silently
-        regress back toward gold."""
-        assert cockpit_theme.DARK_TOKENS["ACCENT_GOLD"] == "#6366F1"
-        assert cockpit_theme.LIGHT_TOKENS["ACCENT_GOLD"] == "#4F46E5"
+    def test_accent_is_the_blue_pair(self) -> None:
+        """2026-12-11 owner direction: one blue accent, light and dark,
+        paired with static/ui/ui.css --accent. Pins the hex so an edit
+        cannot drift back to the monochrome or gold accent."""
+        assert cockpit_theme.DARK_TOKENS["ACCENT_GOLD"] == "#6EA8FF"
+        assert cockpit_theme.LIGHT_TOKENS["ACCENT_GOLD"] == "#2563EB"
+        assert cockpit_theme.DARK_TOKENS["GOLD_TEXT_ON"] == "#0B0B0D"
+        assert cockpit_theme.LIGHT_TOKENS["GOLD_TEXT_ON"] == "#FFFFFF"
 
     def test_old_gold_hex_is_gone_from_every_token_set(self) -> None:
         old_gold_hexes = ("#E3B341", "#e3b341", "#a87b16", "#7a5a10")
