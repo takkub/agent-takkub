@@ -1088,10 +1088,11 @@ def test_failover_skips_a_gemini_with_no_login_on_this_machine_1083(monkeypatch)
     monkeypatch.setattr(provider_usage, "_read_gemini_keyring_secret", lambda: None)
     pc._LOGGED_OUT_CACHE.clear()
     assert real("gemini") is True
-    assert real("cursor") is False and real("claude") is False
+    assert real("cursor") is False
 
     monkeypatch.setattr(pc, "_provider_available", lambda p: p in ("claude", "gemini", "codex"))
-    monkeypatch.setattr(pc, "_known_logged_out", real)
+    # Probe gemini only: claude/codex would answer from this machine's real home.
+    monkeypatch.setattr(pc, "_known_logged_out", lambda p: p == "gemini" and real(p))
     picked = pc.pick_substitute_provider({"claude"}, after="claude")
     assert picked not in (None, "gemini", "claude")
 
