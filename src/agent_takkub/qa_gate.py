@@ -168,6 +168,21 @@ class GateReport:
     # stamped from a `wroot` that has since drifted is exactly how a report
     # can cite a commit that turns out unreachable by the time Lead reads it.
     worktree_drift_note: str = ""
+    # #1094 `--only`: (steps run, steps available). A partial run must never
+    # read as the full gate having passed.
+    partial: tuple[int, int] | None = None
+    # #1094: why this run is narrower than the full gate (targeted paths, an
+    # auto tier, the verify ladder lowering it). Empty = full gate.
+    reduced: str = ""
+
+    @property
+    def not_full(self) -> str:
+        """The `PARTIAL…` / `REDUCED…` label every exit of a narrower run
+        carries; empty for a full gate."""
+        if self.partial:
+            ran, total = self.partial
+            return f"PARTIAL: ran {ran} of {total} steps (not a full gate)"
+        return f"REDUCED: {self.reduced} (not a full gate)" if self.reduced else ""
 
     @property
     def ok(self) -> bool:
@@ -1677,6 +1692,7 @@ def _non_python_gate(
     lock_base: Path | None = None,
     lock_exclude: _LockHandle | None = None,
     tier: DiffTier | None = None,
+    selected: list | None = None,
 ) -> GateReport:
     """Gate a tree that has no Python in it (#329).
 
@@ -1720,7 +1736,11 @@ def _non_python_gate(
     limit_concurrency = _WIN or (
         lock_base is not None and _active_full_gate_count(lock_base, exclude=lock_exclude) > 0
     )
-    checks = detect_stack(root, limit_concurrency=limit_concurrency)
+    checks = (
+        list(selected)
+        if selected is not None
+        else detect_stack(root, limit_concurrency=limit_concurrency)
+    )
     if only_names is not None:
         # #436 style tier: typecheck is the only Node check a CSS/asset diff
         # can break; skipping test/lint here is the whole point.
@@ -1803,7 +1823,7 @@ def _non_python_gate(
     # (both are `_FULL_TIER_HINTS`), so there is nothing for these to catch
     # there and running them would just be noise. #475 tracks the still-open
     # "prove it against a running stack" half of #469 as a follow-up.
-    if only_names is None:
+    if only_names is None and selected is None:
         from .prisma_gate import (
             check_migration_integrity,
             check_schema_drift,
@@ -1962,7 +1982,8 @@ def _non_python_gate(
             marker.unlink(missing_ok=True)
 
         report.steps.append(step)
-        if check.name == "verify" and not step.ok and "lint" in str(db_scripts.get("verify", "")):
+        lint_may_hide = selected is None and check.name == "verify" and not step.ok
+        if lint_may_hide and "lint" in str(db_scripts.get("verify", "")):
             # A project's combined `verify` may stop at lint before reaching
             # its typecheck/test. Run the available independent checks too.
             from .verify import node_checks
@@ -1989,7 +2010,8 @@ def _non_python_gate(
     # earlier already failed: a real stack hit is expensive, and the gate is
     # already going to report FAIL either way.
     if (
-        only_names is None
+        selected is None
+        and only_names is None
         and targeted is None
         and (tier is None or tier.tier == "full")
         and report.ok
@@ -2006,6 +2028,248 @@ def _non_python_gate(
     return report
 
 
+_PYTHON_STEPS = ("pytest", "ruff", "lint-imports")
+
+
+@dataclass
+class StepSpec:
+    """One step `--only` can pick. `check` is the verify.Check to run for a
+    Node test/typecheck/lint step; None for the steps run by name."""
+
+    name: str
+    check: object = None
+    workspace: str = ""  # "apps/web" — lets `--only web` pick its steps
+
+
+def available_steps(root: Path, *, limit_concurrency: bool = False) -> list[StepSpec]:
+    """Every step `qa-gate --only` accepts for the project at *root* (#1094).
+
+    Node projects also get their own `test:*`/`typecheck:*` scripts and one
+    `test:<workspace>` per package, so one runner or app can be re-run
+    without the whole suite."""
+    kind = detect_project_kind(root)
+    if kind == "python":
+        return [StepSpec(n) for n in _PYTHON_STEPS]
+    if kind != "node":
+        return []
+
+    from .prisma_gate import find_prisma_roots
+    from .smoke_gate import _SMOKE_SCRIPT_NAMES, find_smoke_script
+    from .verify import (
+        Check,
+        _node_script_command,
+        detect_package_manager,
+        load_package_json,
+        node_checks,
+        workspace_dirs,
+    )
+
+    specs: dict[str, StepSpec] = {}
+
+    def add(name: str, check: object = None, workspace: str = "") -> None:
+        specs.setdefault(name, StepSpec(name, check, workspace))
+
+    # With a `verify` script the default tier hides `test`/`typecheck`.
+    for prefer_verify in (True, False):
+        for c in node_checks(
+            root, limit_concurrency=limit_concurrency, prefer_verify=prefer_verify
+        ):
+            add(c.name, c, c.cwd.relative_to(root).as_posix() if c.cwd else "")
+
+    pkg = load_package_json(root)
+    pm = detect_package_manager(root, pkg)
+    packages = [("", pkg)] + [
+        (rel.as_posix(), load_package_json(root / rel)) for rel in workspace_dirs(root, pkg)
+    ]
+    for rel, package in packages:
+        scripts = package.get("scripts")
+        if not isinstance(scripts, dict):
+            continue
+        cwd = root / rel if rel else root
+        for script, value in scripts.items():
+            if rel:
+                if script not in ("test", "typecheck") and not script.startswith("test:"):
+                    continue
+            elif not script.startswith(("test:", "typecheck:")):
+                continue
+            # Never offer a script that waits forever or resets a database.
+            if "watch" in script or script in (*_SMOKE_SCRIPT_NAMES, *_DB_RESET_SCRIPT_NAMES):
+                continue
+            name = f"{script}:{rel}" if rel else script
+            cmd, cmd_env = _node_script_command(
+                cwd, package, pm, script, str(value), limit_concurrency=limit_concurrency
+            )
+            add(name, Check(name=name, cmd=cmd, stack="node", cwd=cwd, env=cmd_env), rel)
+
+    for proot in find_prisma_roots(root, pkg):
+        rel = proot.relative_to(root).as_posix() if proot != root else ""
+        suffix = f":{rel}" if rel else ""
+        add(f"prisma-drift{suffix}", workspace=rel)
+        add(f"prisma-migration-integrity{suffix}", workspace=rel)
+    if find_smoke_script(root, pkg) is not None:
+        add("smoke")
+    return list(specs.values())
+
+
+def select_steps(specs: list[StepSpec], only: list[str]) -> list[StepSpec]:
+    """Resolve `--only` names: an exact step name, or a workspace (`web` /
+    `apps/web`) for all of its steps. Raises ValueError on an unknown name."""
+    picked: dict[str, StepSpec] = {}
+    unknown: list[str] = []
+    for want in only:
+        found = [s for s in specs if s.name == want] or [
+            s
+            for s in specs
+            if s.workspace and want in (s.workspace, s.workspace.rsplit("/", 1)[-1])
+        ]
+        if not found:
+            unknown.append(want)
+        for s in found:
+            picked[s.name] = s
+    if unknown or not picked:
+        names = ", ".join(s.name for s in specs) or "(none — no Python or Node project here)"
+        raise ValueError(f"unknown step(s): {', '.join(unknown) or '(empty)'} — available: {names}")
+    return list(picked.values())
+
+
+def _run_only(
+    root: Path,
+    only: list[str],
+    *,
+    v2_flags: bool,
+    exec_prefix: list[str] | None,
+    cwd: Path,
+) -> GateReport:
+    """`--only` (#1094): run just the named steps, no fail-fast between them,
+    no report file."""
+    lock_base = _qa_gate_lock_dir()
+    limit = _WIN or _active_full_gate_count(lock_base) > 0
+    specs = available_steps(root, limit_concurrency=limit)
+    picked = select_steps(specs, only)
+    env = dict(os.environ)
+    env.setdefault("PYTHONFAULTHANDLER", "1")
+    if v2_flags:
+        for name in V2_FLAG_ENV_VARS:
+            env[name] = "1"
+    report = GateReport(v2_flags=v2_flags, partial=(len(picked), len(specs)))
+    env_step = _inject_worktree_env(root, env)
+    if env_step is not None:
+        report.steps.append(env_step)
+
+    # A whole suite still takes the machine-wide slot (#472).
+    heavy = any(s.name.split(":")[0] in ("pytest", "verify", "test") for s in picked)
+    lock = acquire_full_gate_lock(lock_base, label=root.name) if heavy else None
+    try:
+        if detect_project_kind(root) == "python":
+            _run_only_python(root, picked, report, env, exec_prefix, cwd, lock_base, lock)
+        else:
+            _run_only_node(root, picked, report, env, lock_base, lock)
+    finally:
+        if lock is not None:
+            lock.release()
+    return report
+
+
+def _run_only_python(
+    root: Path,
+    picked: list[StepSpec],
+    report: GateReport,
+    env: dict,
+    exec_prefix: list[str] | None,
+    cwd: Path,
+    lock_base: Path,
+    lock: _LockHandle | None,
+) -> None:
+    bin_dir = shared_venv_bin(cwd)
+    if exec_prefix is None:
+        vc = _venv_check(bin_dir)
+        report.steps.append(vc)
+        if not vc.ok:
+            return
+    py = _resolve_tool(bin_dir, "python") or sys.executable
+    for spec in picked:
+        name = spec.name
+        local = exec_prefix is None and bin_dir is not None
+        if local and _resolve_tool(bin_dir, name) is None:
+            report.steps.append(_env_gap_step(name))
+        elif name == "pytest":
+            from .db_preflight import check_test_db_reachable
+
+            db = check_test_db_reachable(env)
+            if db is not None:
+                report.steps.append(
+                    StepResult("test-db-preflight", db.ok, db.skipped, 0.0, db.detail)
+                )
+                if not db.ok:
+                    report.steps.append(_skip("pytest", "test-db-preflight failed (#529)"))
+                    continue
+            report.steps.append(
+                _run_step_contended(
+                    "pytest",
+                    _pytest_cmd(bin_dir, py, None, exec_prefix),
+                    env,
+                    root,
+                    None,
+                    lock_base=lock_base,
+                    exclude=lock,
+                )
+            )
+        else:
+            cmd = (
+                _ruff_cmd(bin_dir, py, exec_prefix)
+                if name == "ruff"
+                else _lint_imports_cmd(bin_dir, exec_prefix)
+            )
+            report.steps.append(_run_step(name, cmd, env, root, None))
+
+
+def _run_only_node(
+    root: Path,
+    picked: list[StepSpec],
+    report: GateReport,
+    env: dict,
+    lock_base: Path,
+    lock: _LockHandle | None,
+) -> None:
+    from .prisma_gate import check_migration_integrity, check_schema_drift
+    from .verify import detect_package_manager, load_package_json
+
+    checks = [s.check for s in picked if s.check is not None]
+    if checks:
+        _non_python_gate(
+            "node",
+            root,
+            None,
+            report,
+            env,
+            None,
+            lock_base=lock_base,
+            lock_exclude=lock,
+            selected=checks,
+        )
+    pkg = load_package_json(root)
+    pm = detect_package_manager(root, pkg)
+    for spec in picked:
+        if spec.check is not None:
+            continue
+        if spec.name == "smoke":
+            from .smoke_gate import run_smoke_check
+
+            smoke = run_smoke_check(root, pkg, pm, env)
+            if smoke is None:
+                report.steps.append(_skip("smoke", "TAKKUB_QA_SMOKE=0"))
+            else:
+                report.steps.append(StepResult("smoke", smoke.ok, smoke.skipped, 0.0, smoke.detail))
+            continue
+        proot = root / spec.workspace if spec.workspace else root
+        found = (
+            check_schema_drift(proot, pm, env)
+            if spec.name.startswith("prisma-drift")
+            else check_migration_integrity(proot)
+        )
+        report.steps.append(StepResult(spec.name, found.ok, found.skipped, 0.0, found.detail))
+
+
 def run_gate(
     *,
     targeted: list[str] | None = None,
@@ -2014,6 +2278,7 @@ def run_gate(
     cwd: Path | None = None,
     exec_prefix: list[str] | None = None,
     auto: bool = False,
+    only: list[str] | None = None,
 ) -> GateReport:
     """Run the gate once. Default (no `targeted`) is the full-suite tier —
     venv-check -> pytest -> ruff check -> lint-imports, fail-fast, report
@@ -2057,6 +2322,10 @@ def run_gate(
     """
     cwd = cwd or Path.cwd()
     wroot = worktree_root(cwd)
+    if only is not None:
+        if auto or targeted is not None:
+            raise ValueError("--only cannot be combined with --auto or --targeted")
+        return _run_only(wroot, only, v2_flags=v2_flags, exec_prefix=exec_prefix, cwd=cwd)
     bin_dir = shared_venv_bin(cwd)
     kind = detect_project_kind(wroot)
 
@@ -2084,7 +2353,9 @@ def run_gate(
                 else "auto-tier: no logic changed"
             )
             if kind == "python":
-                report = GateReport(v2_flags=v2_flags, targeted=[])
+                report = GateReport(
+                    v2_flags=v2_flags, targeted=[], reduced=f"auto-tier {tier.tier}, no tests run"
+                )
                 report.steps.append(_tier_step(tier))
                 batch_step = _batch_scope_step()
                 if batch_step is not None:
@@ -2112,6 +2383,10 @@ def run_gate(
             env[name] = "1"
 
     report = GateReport(v2_flags=v2_flags, targeted=list(targeted) if targeted else None)
+    if explicit_targeted:
+        report.reduced = "--targeted paths only"
+    elif targeted is not None or node_targeted is not None or node_only is not None:
+        report.reduced = f"auto-tier {tier.tier}"
     if tier is not None:
         report.steps.append(_tier_step(tier))
         batch_step = _batch_scope_step()
@@ -2305,6 +2580,8 @@ def _step_result_label(s: StepResult) -> str:
 
 def render_table(report: GateReport) -> str:
     lines = ["step         result  time     detail", "-" * 72]
+    if report.not_full:
+        lines.insert(0, report.not_full)
     for s in report.steps:
         result = _step_result_label(s)
         lines.append(f"{s.name:<12} {result:<7} {s.seconds:>6.1f}s  {s.detail[:100]}")
@@ -2316,6 +2593,9 @@ def render_table(report: GateReport) -> str:
             lines.append(f"             memory log: {s.memory_log_path}")
     lines.append("-" * 72)
     gate_line = "GATE: " + ("PASS" if report.ok else "FAIL")
+    if report.not_full:
+        verdict = "passed" if report.ok else "FAILED"
+        gate_line = f"GATE: {report.not_full} — the steps that ran {verdict}"
     if report.env_gap:
         gate_line += "  (env gap present — see #401, not a code/test failure)"
     if any(s.bail_off for s in report.steps):
@@ -2342,6 +2622,9 @@ def render_report_md(report: GateReport, head: str) -> str:
         lines.append(f"⚠️ **worktree drift:** {report.worktree_drift_note}")
     lines.append("")
     result_heading = "PASS" if report.ok else "FAIL"
+    if report.not_full:
+        verdict = "passed" if report.ok else "FAILED"
+        result_heading = f"{report.not_full} — the steps that ran {verdict}"
     if report.env_gap:
         result_heading += " (env gap present — see #401, not a code/test failure)"
     if any(s.bail_off for s in report.steps):

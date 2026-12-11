@@ -1,6 +1,6 @@
 {
   "generated_by": "grimp 3.14",
-  "module_count": 393,
+  "module_count": 395,
   "modules": [
     {
       "module": "agent_takkub",
@@ -118,9 +118,10 @@
         "agent_takkub.update_worker",
         "agent_takkub.usage_ledger",
         "agent_takkub.verify",
+        "agent_takkub.verify_ladder",
         "agent_takkub.worktree_manager"
       ],
-      "fan_in": 52,
+      "fan_in": 53,
       "fan_out": 0
     },
     {
@@ -231,6 +232,7 @@
         "agent_takkub.cockpit_theme",
         "agent_takkub.config",
         "agent_takkub.custom_roles",
+        "agent_takkub.desktop_toast",
         "agent_takkub.dialog_web",
         "agent_takkub.gil_handoff",
         "agent_takkub.gpu_fallback",
@@ -250,7 +252,7 @@
         "agent_takkub.__main__"
       ],
       "fan_in": 1,
-      "fan_out": 26
+      "fan_out": 27
     },
     {
       "module": "agent_takkub.auto_issue_capture",
@@ -680,18 +682,20 @@
         "agent_takkub.skill_learning.cli_commands",
         "agent_takkub.skill_policy",
         "agent_takkub.skill_scan",
+        "agent_takkub.smoke_gate",
         "agent_takkub.task_ledger",
         "agent_takkub.team_preset",
         "agent_takkub.usage_ledger",
         "agent_takkub.user_profile",
         "agent_takkub.verify",
+        "agent_takkub.verify_ladder",
         "agent_takkub.worktree_manager"
       ],
       "imported_by": [
         "agent_takkub.__main__"
       ],
       "fan_in": 1,
-      "fan_out": 67
+      "fan_out": 69
     },
     {
       "module": "agent_takkub.cli_parser",
@@ -1008,6 +1012,7 @@
         "agent_takkub.user_actions",
         "agent_takkub.user_profile",
         "agent_takkub.vault_mirror",
+        "agent_takkub.verify_ladder",
         "agent_takkub.web_chrome",
         "agent_takkub.web_office",
         "agent_takkub.web_office_actions",
@@ -1015,7 +1020,7 @@
         "agent_takkub.worktree_manager",
         "agent_takkub.worktree_reuse"
       ],
-      "fan_in": 133,
+      "fan_in": 134,
       "fan_out": 3
     },
     {
@@ -2788,6 +2793,18 @@
       "fan_out": 0
     },
     {
+      "module": "agent_takkub.desktop_toast",
+      "imports": [
+        "agent_takkub.roles"
+      ],
+      "imported_by": [
+        "agent_takkub.app",
+        "agent_takkub.main_window"
+      ],
+      "fan_in": 2,
+      "fan_out": 1
+    },
+    {
       "module": "agent_takkub.dialog_web",
       "imports": [
         "agent_takkub.cockpit_theme",
@@ -3117,9 +3134,10 @@
         "agent_takkub.cli",
         "agent_takkub.cli_server",
         "agent_takkub.orchestrator",
-        "agent_takkub.task_ledger"
+        "agent_takkub.task_ledger",
+        "agent_takkub.verify_ladder"
       ],
-      "fan_in": 4,
+      "fan_in": 5,
       "fan_out": 2
     },
     {
@@ -3391,6 +3409,7 @@
         "agent_takkub.cockpit_theme",
         "agent_takkub.config",
         "agent_takkub.core.brain.facade",
+        "agent_takkub.desktop_toast",
         "agent_takkub.dialog_web",
         "agent_takkub.editor_widget",
         "agent_takkub.lead_composer_host",
@@ -3423,7 +3442,7 @@
         "agent_takkub.app"
       ],
       "fan_in": 1,
-      "fan_out": 33
+      "fan_out": 34
     },
     {
       "module": "agent_takkub.maintenance",
@@ -3638,6 +3657,7 @@
         "agent_takkub.user_profile",
         "agent_takkub.vault_mirror",
         "agent_takkub.venv_integrity",
+        "agent_takkub.verify_ladder",
         "agent_takkub.work_discipline",
         "agent_takkub.worktree_manager",
         "agent_takkub.worktree_reuse"
@@ -3651,7 +3671,7 @@
         "agent_takkub.user_actions"
       ],
       "fan_in": 6,
-      "fan_out": 74
+      "fan_out": 75
     },
     {
       "module": "agent_takkub.orchestrator_text",
@@ -4478,9 +4498,10 @@
         "agent_takkub.verify"
       ],
       "imported_by": [
-        "agent_takkub.cli"
+        "agent_takkub.cli",
+        "agent_takkub.smoke_gate"
       ],
-      "fan_in": 1,
+      "fan_in": 2,
       "fan_out": 8
     },
     {
@@ -4866,6 +4887,7 @@
         "agent_takkub.agent_pane",
         "agent_takkub.agent_pane_model",
         "agent_takkub.custom_roles",
+        "agent_takkub.desktop_toast",
         "agent_takkub.doctor",
         "agent_takkub.headless_pane",
         "agent_takkub.headless_window",
@@ -4893,7 +4915,7 @@
         "agent_takkub.team_preset",
         "agent_takkub.web_office"
       ],
-      "fan_in": 29,
+      "fan_in": 30,
       "fan_out": 0
     },
     {
@@ -4936,9 +4958,10 @@
         "agent_takkub.remote.notify",
         "agent_takkub.skill_learning.episode",
         "agent_takkub.skill_learning.promoter",
-        "agent_takkub.skill_learning.reflector"
+        "agent_takkub.skill_learning.reflector",
+        "agent_takkub.spawn_engine"
       ],
-      "fan_in": 7,
+      "fan_in": 8,
       "fan_out": 0
     },
     {
@@ -5951,13 +5974,17 @@
       "module": "agent_takkub.smoke_gate",
       "imports": [
         "agent_takkub._win_console",
-        "agent_takkub.verify"
+        "agent_takkub.qa_gate",
+        "agent_takkub.verify",
+        "agent_takkub.verify_ladder"
       ],
       "imported_by": [
-        "agent_takkub.qa_gate"
+        "agent_takkub.cli",
+        "agent_takkub.qa_gate",
+        "agent_takkub.verify_ladder"
       ],
-      "fan_in": 1,
-      "fan_out": 2
+      "fan_in": 3,
+      "fan_out": 4
     },
     {
       "module": "agent_takkub.spawn_engine",
@@ -6006,6 +6033,7 @@
         "agent_takkub.role_models",
         "agent_takkub.roles",
         "agent_takkub.rtk_helper",
+        "agent_takkub.secret_redact",
         "agent_takkub.shard_fanout",
         "agent_takkub.skill_learning.index",
         "agent_takkub.skill_policy",
@@ -6023,7 +6051,7 @@
         "agent_takkub.remote.api"
       ],
       "fan_in": 3,
-      "fan_out": 54
+      "fan_out": 55
     },
     {
       "module": "agent_takkub.spawn_gate",
@@ -6128,9 +6156,10 @@
         "agent_takkub.qa_gate",
         "agent_takkub.task_dock",
         "agent_takkub.team_preset",
+        "agent_takkub.verify_ladder",
         "agent_takkub.web_office"
       ],
-      "fan_in": 10,
+      "fan_in": 11,
       "fan_out": 5
     },
     {
@@ -6511,6 +6540,23 @@
       ],
       "fan_in": 4,
       "fan_out": 1
+    },
+    {
+      "module": "agent_takkub.verify_ladder",
+      "imports": [
+        "agent_takkub._win_console",
+        "agent_takkub.config",
+        "agent_takkub.impact_contract",
+        "agent_takkub.smoke_gate",
+        "agent_takkub.task_ledger"
+      ],
+      "imported_by": [
+        "agent_takkub.cli",
+        "agent_takkub.orchestrator",
+        "agent_takkub.smoke_gate"
+      ],
+      "fan_in": 3,
+      "fan_out": 5
     },
     {
       "module": "agent_takkub.web_chrome",

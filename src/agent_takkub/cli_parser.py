@@ -143,6 +143,13 @@ def _add_assign_like(sub: Any, c: ModuleType, name: str) -> None:
         "tell the user about them.",
     )
     sa.add_argument(
+        "--full-reason",
+        default=None,
+        metavar="REASON",
+        help="(#1094) run a full round (QA/build) this batch already passed although the "
+        "diff since is not full-tier. At least 12 characters; recorded in the ledger.",
+    )
+    sa.add_argument(
         "--ack-ceiling",
         default=None,
         metavar="REASON",
@@ -1117,6 +1124,7 @@ def _add_backlog(sub: Any, c: ModuleType) -> None:
     blas = bl_sub.add_parser("assign", help="fire `takkub assign` for an item and link it")
     blas.add_argument("id", help="item id")
     blas.add_argument("--role", required=True, help="role to assign the item to")
+    blas.add_argument("--full-reason", default=None, metavar="REASON", help="see assign")
     blsr = bl_sub.add_parser(
         "start",
         help="(#714) Lead is about to do work itself: mark card ID doing, or create "
@@ -1998,7 +2006,49 @@ def _add_qa_gate(sub: Any, c: ModuleType) -> None:
         "container that owns its own toolchain. Disables local venv-check and ENV_GAP "
         "detection entirely; a tool missing on the exec target surfaces as a normal FAIL",
     )
+    sqag.add_argument(
+        "--only",
+        action="append",
+        metavar="STEP[,STEP]",
+        help="run just these steps (names as the result table shows them; a workspace "
+        "name like `web` picks its steps). Reported as PARTIAL, never as a full pass (#1094)",
+    )
+    sqag.add_argument(
+        "--list-steps", action="store_true", help="show the step names --only accepts"
+    )
+    sqag.add_argument(
+        "--full-reason",
+        default=None,
+        metavar="REASON",
+        help="(#1094) run the full gate again although the batch passed it and the diff "
+        "since is not full-tier. At least 12 characters; recorded in the ledger.",
+    )
     sqag.set_defaults(func=c.cmd_qa_gate)
+
+    svl = sub.add_parser(
+        "verify-level",
+        help="read-only: visual / targeted / full for the changes since this batch's last "
+        "PASS (#1094)",
+    )
+    svl.add_argument("--cwd", default=None)
+    svl.add_argument("--summary", action="store_true", help="end-of-batch verify summary")
+    svl.set_defaults(func=c.cmd_verify_level)
+
+
+def _add_compose_changed(sub: Any, c: ModuleType) -> None:
+    scc = sub.add_parser(
+        "compose-changed",
+        help="read-only: which compose services the changed files rebuild, and the "
+        "docker compose commands to run (#1094)",
+    )
+    scc.add_argument(
+        "--since",
+        metavar="REF",
+        help="compare the working tree with REF, e.g. the deployed build (default: "
+        "uncommitted + untracked only, and the answer is build all; 'no rebuild' needs --since)",
+    )
+    scc.add_argument("--file", "-f", metavar="PATH", help="compose file (default: repo root)")
+    scc.set_defaults(func=c.cmd_compose_changed)
 
 
 def _add_migrate(sub: Any, c: ModuleType) -> None:
@@ -2338,6 +2388,7 @@ def build_parser(c: ModuleType) -> argparse.ArgumentParser:
     _add_plugins(sub, c)
     _add_doctor(sub, c)
     _add_qa_gate(sub, c)
+    _add_compose_changed(sub, c)
     _add_migrate(sub, c)
     _add_provider(sub, c)
     _add_provision(sub, c)

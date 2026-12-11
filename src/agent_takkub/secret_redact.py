@@ -145,6 +145,44 @@ def redact_known_values(text: str, values: list[tuple[str, str]]) -> str:
     return redact_secrets(text)[0]
 
 
+# A terminal screen shows credentials in shapes a stored document does not:
+# behind a gutter, in a URL, in a header or on a curl line.
+_SCREEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("url-credential", re.compile(r"(?<=://)[^\s/:@]*:(?P<val>[^\s/@]+)(?=@)")),
+    ("authorization", re.compile(r"(?i)\b(?:bearer|basic)\s+(?P<val>[A-Za-z0-9._~+/=-]{8,})")),
+    ("curl-user", re.compile(r"(?:\s-u|--user)[\s=]+['\"]?[^\s:'\"]+:(?P<val>[^\s'\"]+)")),
+    (
+        "assignment",
+        re.compile(
+            r"(?i)\b\w*(?:SECRET|PASSWORD|PASSWD|TOKEN|API_?KEY|_KEY)[ \t]*[=:][ \t]*"
+            r"['\"]?(?P<val>[^\s'\"<$][^\s'\"]{3,})"
+        ),
+    ),
+)
+# What a hard-wrapped row puts between two halves of one value.
+_WRAP = r"(?:[ \t]*\n[ \t│┃|>]*)?"
+
+
+def redact_screen(text: str, values: list[tuple[str, str]]) -> str:
+    """Redaction for a pane screen written to disk: the pane's known values
+    (also when the terminal wrapped them), screen-only shapes, then the
+    normal pass."""
+    for name, value in values:
+        if value:
+            pattern = _WRAP.join(map(re.escape, value))
+            text = re.sub(pattern, lambda _m, n=name: REDACTED_FMT.format(name=n), text)
+    for name, pattern in _SCREEN_PATTERNS:
+
+        def _mask(m: re.Match[str], name: str = name) -> str:
+            if _is_placeholder(m.group("val")):
+                return m.group(0)
+            cut = m.start("val") - m.start()
+            return m.group(0)[:cut] + REDACTED_FMT.format(name=name)
+
+        text = pattern.sub(_mask, text)
+    return redact_secrets(text)[0]
+
+
 def _is_placeholder(value: str) -> bool:
     return bool(_PLACEHOLDER_RE.match(value.strip()))
 

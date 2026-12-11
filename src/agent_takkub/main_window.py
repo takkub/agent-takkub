@@ -55,7 +55,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import cockpit_theme, web_chrome
+from . import cockpit_theme, desktop_toast, web_chrome
 from .agent_pane import AgentPane
 from .cli_server import CliServer
 from .config import (
@@ -316,6 +316,8 @@ class MainWindow(
         self._tray.setToolTip("agent-takkub")
         if QSystemTrayIcon.isSystemTrayAvailable():
             self._tray.show()
+        self._toast_target: tuple[str, str] | None = None
+        self._tray.messageClicked.connect(self._on_toast_clicked)
 
         # ── root layout ─────────────────────────────────────────
         root = QWidget(self)
@@ -1232,8 +1234,65 @@ class MainWindow(
         title = f"{role_name} done"
         body = note.strip() if note else "task complete"
         self._status.showMessage(f"✓ {title}: {body[:80]}", 6_000)
-        if self._tray and QSystemTrayIcon.isSystemTrayAvailable():
-            self._tray.showMessage(title, body, QSystemTrayIcon.MessageIcon.Information, 5_000)
+        outcome = getattr(self.orch, "_wait_done_events", {}).get((project, role_name), {})
+        toast = desktop_toast.done_toast(
+            project,
+            role_name,
+            note,
+            failed=bool(outcome.get("failed")),
+            cancelled=bool(outcome.get("cancelled")),
+            runtime=MainWindow._pane_runtime(self, project, role_name),
+        )
+        MainWindow._show_toast(self, toast, project, role_name, 5_000)
+
+    def _pane_for(self, project: str, role: str):
+        tab = self._tab_for_project(project)
+        if tab is None:
+            return None
+        return tab.lead_pane if role == LEAD.name else tab.teammate_panes.get(role)
+
+    def _pane_runtime(self, project: str, role: str) -> str:
+        """The pane's "provider · model" for a toast, "" when unknown."""
+        try:
+            model = MainWindow._pane_for(self, project, role).model
+            display = model.provider_model_display((model.last_usage or {}).get("model"))
+            return display.short_text.removesuffix(" ⚠") if display else ""
+        except (AttributeError, TypeError):
+            return ""
+
+    def _show_toast(
+        self, toast: desktop_toast.Toast, project: str, role: str, timeout_ms: int
+    ) -> None:
+        if not (self._tray and QSystemTrayIcon.isSystemTrayAvailable()):
+            return
+        # ponytail: Qt does not say which toast was clicked, so an older one
+        # opens the newest target; per-toast targets need native WinRT toasts.
+        self._toast_target = (project, role)
+        icon = QSystemTrayIcon.MessageIcon
+        self._tray.showMessage(
+            toast.title,
+            toast.body,
+            icon.Warning if toast.warning else icon.Information,
+            timeout_ms,
+        )
+
+    def _on_toast_clicked(self) -> None:
+        """Bring the window forward on the project and pane the toast was about."""
+        state = self.windowState() & ~Qt.WindowState.WindowMinimized
+        self.setWindowState(state | Qt.WindowState.WindowActive)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if self._toast_target is None:
+            return
+        project, role = self._toast_target
+        tab = self._tab_for_project(project)
+        if tab is None:
+            return
+        self.tabs.setCurrentIndex(self.tabs.indexOf(tab))
+        pane = MainWindow._pane_for(self, project, role)
+        if pane is not None:
+            tab.pane_tabs.setCurrentWidget(pane)
 
     def _on_cross_tab_done(self, project_ns: str, role: str, note: str) -> None:
         """Flash the status bar when a background-tab teammate reports done.
@@ -1256,10 +1315,10 @@ class MainWindow(
         """Surface a dead Lead immediately even when no other Lead can read it."""
         body = f"Lead for {project_ns} is unavailable; {reason}"
         self._status.showMessage(f"⚠ {body}", 15_000)
-        if self._tray and QSystemTrayIcon.isSystemTrayAvailable():
-            self._tray.showMessage(
-                "Lead unavailable", body, QSystemTrayIcon.MessageIcon.Warning, 8_000
-            )
+        toast = desktop_toast.lead_unavailable_toast(
+            project_ns, reason, runtime=MainWindow._pane_runtime(self, project_ns, LEAD.name)
+        )
+        MainWindow._show_toast(self, toast, project_ns, LEAD.name, 8_000)
 
     def _on_session_cap_notice(
         self,
@@ -1288,10 +1347,14 @@ class MainWindow(
             f"(เวลา {elapsed}) — ต้องตรวจและอนุมัติการทำต่อ"
         )
         self._status.showMessage(f"⏸️ {body}", 30_000)
-        if self._tray and QSystemTrayIcon.isSystemTrayAvailable():
-            self._tray.showMessage(
-                "Task budget reached", body, QSystemTrayIcon.MessageIcon.Warning, 10_000
-            )
+        toast = desktop_toast.budget_toast(
+            project_ns,
+            role,
+            reason,
+            elapsed_s,
+            runtime=MainWindow._pane_runtime(self, project_ns, role),
+        )
+        MainWindow._show_toast(self, toast, project_ns, role, 10_000)
 
     def _confirm_task_discipline(self, request: dict) -> None:
         """Show a human-owned confirmation dialog for risky assignment/resume."""
@@ -1356,13 +1419,14 @@ class MainWindow(
                 f"(round {notice_round}); no model turn was triggered."
             )
         self._status.showMessage(f"⚠ [{project_ns}] {body}", 15_000)
-        if self._tray and QSystemTrayIcon.isSystemTrayAvailable():
-            self._tray.showMessage(
-                "Teammate idle",
-                f"[{project_ns}] {body}",
-                QSystemTrayIcon.MessageIcon.Warning,
-                10_000,
-            )
+        toast = desktop_toast.idle_toast(
+            project_ns,
+            role,
+            notice_round,
+            escalated,
+            runtime=MainWindow._pane_runtime(self, project_ns, role),
+        )
+        MainWindow._show_toast(self, toast, project_ns, role, 10_000)
 
     def _wire_lead_composer(self, pane, project: str) -> None:
         host = getattr(self, "_lead_questions", None)

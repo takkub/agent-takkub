@@ -24,7 +24,7 @@ import time
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from .agent_pane_model import AgentPaneModel
+from .agent_pane_model import AgentPaneModel, next_session_generation
 from .pty_session import PtySession
 from .roles import Role
 
@@ -136,7 +136,7 @@ class HeadlessPane(QObject):
         self.model.session = session
         self.model.last_output_ts = time.time()
         self.model.tp_total_bytes = 0
-        self.model.session_generation += 1
+        self.model.session_generation = next_session_generation()
         gen = self.model.session_generation
         # Bind the PTY-side generation to this pane's generation, mirroring
         # AgentPane.attach_session (agent_pane.py:584). Without this, queued

@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import bg_pool, cockpit_theme, performance_settings, web_chrome
-from .agent_pane_model import AgentPaneModel
+from .agent_pane_model import AgentPaneModel, next_session_generation
 from .config import RUNTIME_DIR
 from .pty_session import PtySession
 from .roles import LEAD, USER_DRIVEN_ROLES, Role
@@ -741,7 +741,7 @@ class AgentPane(QFrame):
         # Increment generation so stale exit signals from a previous session
         # (which may still be emitting after we attached a replacement) are
         # silently dropped by _on_exit's generation check.
-        self._session_generation += 1
+        self._session_generation = next_session_generation()
         _gen = self._session_generation
         # Bind all queued PTY writes to this concrete pane generation. A write
         # left behind by the outgoing process can then be rejected by the

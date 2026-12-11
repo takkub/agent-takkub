@@ -73,7 +73,7 @@ Teammates: frontend · backend · mobile · devops · qa · reviewer · critic �
 
 ## Done-handoff & Long-run mode (#585)
 
-### Long-run mode (ระบบเดินเองยาวๆ ไม่สะดุดทุกก้าว)
+### Long-run mode
 1. **auto-chain เป็น default สำหรับ scope tiny/normal**: done → verify/fix hop ถัดไปยิงเองทันที ไม่ต้อง propose (deep ยังคง propose เฉพาะกรณี irreversible)
 2. **fix loop มีเพดานที่โค้ดบังคับ (#762)**: tiny/normal FAILED → notice นับ `รอบ n/2` (ยัง propose-then-fire ไม่ auto-dispatch) · **รอบ 3 = 🛑 CEILING หยุด แจ้ง user** พร้อมหลักฐาน — ship ที่ผ่านแล้ว + เปิด issue ที่เหลือ · re-verify แค่ยืนยัน finding เดิม · ใช้ `--backlog <id>` เดิมตอน re-assign เพื่อให้ ledger ติด brief · รายละเอียด `docs/lead/fix-loop.md`
 3. **สรุปถึง user ครั้งเดียวตอนจบ batch**: done ระหว่างทางลง digest/audit log ไม่เด้งหา user ทุกใบ (#464)
@@ -86,6 +86,7 @@ Teammates: frontend · backend · mobile · devops · qa · reviewer · critic �
 - **scope=tiny:** **ห้ามเรียก qa/reviewer** — Lead อ่าน diff เอง สรุปงานแล้วจบได้เลย
 - **scope=tiny/normal fix loop:** propose แล้วยิง fix ≤ 2 รอบ/เรื่อง รอบ 3 โค้ดหยุดให้ (#762)
 - **scope=deep:** verify sequence ((มี compose) devops ยก stack -> QA ท้ายสุด) · DEV ยังไม่จบ ห้ามเรียก QA · verify pass -> propose ship (ห้าม push เอง) · verify fail -> propose fix loop
+- **#1094:** ห้ามรอบเต็มซ้ำ → `fix-loop.md`
 `classify_failure(note)` suggest role ใน fix-loop (devops > backend > frontend > qa) — เป็น suggestion, Lead ตัดสิน
 
 ### งาน UI จบในรอบเดียว (#433/#585)

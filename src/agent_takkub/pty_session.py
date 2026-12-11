@@ -2811,6 +2811,9 @@ class PtySession(QObject):
                         code = -int(signal_status)
         except Exception:
             pass
+        # Decided before any exit handler runs: a pane's own handler detaches,
+        # which calls terminate() and sets `terminate_requested` on every death.
+        self.exit_was_requested = getattr(self, "terminate_requested", False) is True
         self._teardown_resources(kill_process=False, wait=False)
         self.processExited.emit(code)
 

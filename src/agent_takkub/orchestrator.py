@@ -643,6 +643,7 @@ IDLE_AT_PROMPT_S = max(0.0, float(os.environ.get("TAKKUB_IDLE_AT_PROMPT_S", "120
 # it HAS background work — so nothing told Lead for 30 min. After this long at
 # the prompt with only background work and a frozen screen, one notice.
 BG_WAIT_NOTICE_S = max(0.0, float(os.environ.get("TAKKUB_BG_WAIT_NOTICE_S", "600")))
+BG_CPU_SAMPLE_S = 60.0  # #1094: how often that wait's process CPU is measured
 # (#683, owner requirement) a finished pane must NOT be held open — the
 # 2.1.17 keep-alive bought nothing the prompt cache didn't already provide
 # (the cache lives API-side, not in the process) while costing ~360MB per
@@ -3540,6 +3541,9 @@ class Orchestrator(
                 digest=expected_resume,
             )
         task = task_scope.inject_budget(task, resolved_scope)
+        from .verify_ladder import add_report_format
+
+        task = add_report_format(task, role_name)  # #1094
         # #762: a reassigned pane inherits the failed-attempt ledger of this
         # work item in its brief, whatever provider/role it lands on.
         try:
@@ -3566,6 +3570,14 @@ class Orchestrator(
                 _log_event("real_user_test_attached", role=role_name, project=role_check_project_ns)
         except Exception:
             _log_event("real_user_test_error", role=role_name, project=role_check_project_ns)
+        # #1094: devops limits, appended last so scope and fix-loop identity are
+        # still read from the Lead's own words.
+        try:
+            from .verify_ladder import add_constraint
+
+            task = add_constraint(task, role_check_project_ns, role_name)
+        except Exception:
+            _log_event("verify_ladder_constraint_error", role=role_name)
 
         # #585 metric: record scope_assigned and scope_override in events.log (audit only)
         _log_event(
@@ -4590,6 +4602,7 @@ class Orchestrator(
             prev_task_id = None
         ps_assign.task_id = _queued_task_id or _uuid.uuid4().hex
         ps_assign.unmatched_done_ts = None
+        ps_assign.queued_assign_ts = time.time() if _queued_task_id else 0.0
         # #714: tie the backlog card this assign runs under (created/linked by
         # cli_server before dispatch) to the task id just minted, so done()
         # can flip it to review.
@@ -7755,7 +7768,7 @@ class Orchestrator(
         return names
 
     def _live_non_scaffolding_children_cpu_snapshot(
-        self, project_ns: str, role_name: str, session
+        self, project_ns: str, role_name: str, session, *, sync: bool = False
     ) -> dict[int, float] | None:
         """Per-pid total CPU time (user+system) for the same live children
         `_live_non_scaffolding_children` reports, for idle-vs-busy comparison
@@ -7770,7 +7783,7 @@ class Orchestrator(
         pid = getattr(session, "_pid", None)
         if not pid:
             return None
-        procs = self._live_non_scaffolding_child_procs(project_ns, role_name, session)
+        procs = self._live_non_scaffolding_child_procs(project_ns, role_name, session, sync=sync)
         snapshot: dict[int, float] = {}
         for child in procs:
             try:
@@ -11475,6 +11488,32 @@ class Orchestrator(
         except Exception:
             _log_event("brain_v2_hook_error", role=from_role, project=project_ns, stage="done")
 
+    def _verify_ladder_lines(self, project_ns, from_role, raw_note) -> list[str]:
+        """#1094 done-notice lines. A checker's BACKLOG (low/observation) items
+        go on one waiting card instead of opening a fix round."""
+        from . import backlog, verify_ladder
+
+        if from_role.split("#", 1)[0] not in verify_ladder.CHECKER_ROLES:
+            line = verify_ladder.pop_notice(project_ns, from_role)
+            return [line] if line else []
+        must_fix, items, structured = verify_ladder.split_findings(raw_note)
+        if not structured:
+            return []
+        line = f"MUST-FIX {len(must_fix)} · BACKLOG {len(items)}"
+        if items:
+            detail = "\n".join(f"- {item}" for item in items)
+            card = next(
+                (c for c in backlog.list_items(project_ns) if c.get("detail") == detail), None
+            ) or backlog.add_item(
+                project_ns,
+                f"[low] {from_role}: {len(items)} ข้อจากการตรวจ",
+                detail=detail,
+                source=f"{from_role} report",
+                severity="low",
+            )
+            line += f" → การ์ด {card['id'][:8]} (สะสมไว้แก้รวมกับ build ครั้งถัดไป ไม่เปิดรอบแก้)"
+        return [line]
+
     def _done_route_lead_notice(
         self,
         _worktree_digest_precomputed,
@@ -11606,6 +11645,20 @@ class Orchestrator(
             )
             notice = f"{notice}\n{merge_line}"
             merge_folded_into_notice = True
+
+        # #1094: checker findings split into must-fix / accumulate, and the
+        # verify level of a fixer's change. Digest cosmetics never break done().
+        try:
+            for extra in Orchestrator._verify_ladder_lines(self, project_ns, from_role, raw_note):
+                notice = f"{notice}\n{extra}"
+                if digest_facts is not None:
+                    from dataclasses import replace
+
+                    digest_facts = replace(
+                        digest_facts, headline=f"{digest_facts.headline} — {extra}"
+                    )
+        except Exception:
+            _log_event("verify_ladder_notice_error", role=from_role, project=project_ns)
 
         if backlog_review_line:
             if will_send_notice:
@@ -14122,6 +14175,28 @@ class Orchestrator(
                 paths.add(str(path))
         return paths
 
+    def _sample_background_cpu(self, project_ns: str, role: str, session, ps) -> None:
+        """Set `ps.bg_cpu_busy`: did the pane's child processes use CPU (or did
+        the set of them change) since the previous sample. An unreadable probe
+        reads as not busy, so the stall notice still fires."""
+
+        def sample() -> None:
+            # sync: samples are 60s apart, so the cached list would name
+            # processes that have since exited. Already off the Qt thread.
+            current = self._live_non_scaffolding_children_cpu_snapshot(
+                project_ns, role, session, sync=True
+            )
+            previous, ps.bg_cpu_snapshot = ps.bg_cpu_snapshot, current
+            ps.bg_cpu_busy = bool(
+                current
+                and previous is not None
+                and any(cpu - previous.get(pid, 0.0) > 0.05 for pid, cpu in current.items())
+            )
+
+        from . import bg_pool
+
+        bg_pool.submit(sample)
+
     def _track_background_wait(self, project_ns: str, role: str, pane, ps, now: float) -> None:
         """#994: one Lead notice when *pane* has sat at its ready prompt with
         nothing but background work and an unchanged screen for
@@ -14143,7 +14218,17 @@ class Orchestrator(
             return
         ps.bg_wait_since_ts = ps.bg_wait_since_ts or now
         quiet_since = max(ps.bg_wait_since_ts, changed)
-        if ps.bg_wait_notified or BG_WAIT_NOTICE_S <= 0 or now - quiet_since < BG_WAIT_NOTICE_S:
+        if ps.bg_wait_notified or BG_WAIT_NOTICE_S <= 0:
+            return
+        # #1094: a silent screen is not a hung job while its processes still
+        # burn CPU. Sampled off the Qt thread; the answer is read on a later tick.
+        if now - ps.bg_cpu_sample_ts >= BG_CPU_SAMPLE_S:
+            ps.bg_cpu_sample_ts = now
+            self._sample_background_cpu(project_ns, role, session, ps)
+        if now - quiet_since < BG_WAIT_NOTICE_S:
+            return
+        if ps.bg_cpu_busy:
+            ps.bg_wait_since_ts = now  # still working: start the window again
             return
         ps.bg_wait_notified = True
         mins = int((now - quiet_since) // 60)

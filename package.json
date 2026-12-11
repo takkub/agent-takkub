@@ -1,6 +1,6 @@
 {
   "name": "agent-takkub",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "An AI dev team in one desktop cockpit: a Lead agent runs Claude, Codex, Gemini, OpenCode and Cursor agents side by side (Windows + macOS).",
   "keywords": [
     "ai-agents",

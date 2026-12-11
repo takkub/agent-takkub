@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 from agent_takkub import orchestrator as orch_mod
 from agent_takkub.orchestrator import Orchestrator
+from agent_takkub.spawn_engine import PaneState
 
 
 def _pane(at_prompt: bool = True, background: bool = True, state: str = "working"):
@@ -22,14 +23,12 @@ def _pane(at_prompt: bool = True, background: bool = True, state: str = "working
 
 
 def _ps(changed: float = 0.0):
-    return SimpleNamespace(
-        bg_wait_since_ts=0.0, bg_wait_notified=False, last_content_change_ts=changed
-    )
+    return PaneState(last_content_change_ts=changed)
 
 
 def test_one_notice_after_the_quiet_window(monkeypatch) -> None:
     monkeypatch.setattr(orch_mod, "BG_WAIT_NOTICE_S", 600.0)
-    fake = SimpleNamespace(_notify_lead=MagicMock())
+    fake = SimpleNamespace(_notify_lead=MagicMock(), _sample_background_cpu=MagicMock())
     ps, pane = _ps(changed=1000.0), _pane()
     Orchestrator._track_background_wait(fake, "proj", "devops", pane, ps, 1000.0)
     Orchestrator._track_background_wait(fake, "proj", "devops", pane, ps, 1500.0)
@@ -42,7 +41,7 @@ def test_one_notice_after_the_quiet_window(monkeypatch) -> None:
 
 def test_screen_activity_or_no_background_work_resets_the_clock(monkeypatch) -> None:
     monkeypatch.setattr(orch_mod, "BG_WAIT_NOTICE_S", 600.0)
-    fake = SimpleNamespace(_notify_lead=MagicMock())
+    fake = SimpleNamespace(_notify_lead=MagicMock(), _sample_background_cpu=MagicMock())
     ps = _ps(changed=1000.0)
     Orchestrator._track_background_wait(fake, "proj", "devops", _pane(), ps, 1000.0)
     ps.last_content_change_ts = 1550.0  # the job printed something

@@ -203,10 +203,13 @@ def test_low_confidence_takes_the_more_cautious_of_the_two(monkeypatch):
 def test_low_confidence_still_wins_when_the_model_is_the_cautious_one(monkeypatch):
     core_v2_settings.save_decide_mode("on")
     monkeypatch.setenv("TAKKUB_TYPESAFE_API_KEY", "test-key")
-    monkeypatch.setattr(typesafe_bridge, "ask", lambda *a, **k: _reply("deep", 0.5))
+    monkeypatch.setattr(typesafe_bridge, "ask", lambda *a, **k: _reply("normal", 0.5))
     text = "แก้ typo ในหน้า Settings"
     assert task_scope.classify(text).scope == "tiny"
-    assert decide.scope(text).scope == "deep"
+    assert decide.scope(text).scope == "normal"
+    # #1094: but it may not reach deep without a risk named in the task
+    monkeypatch.setattr(typesafe_bridge, "ask", lambda *a, **k: _reply("deep", 0.5))
+    assert decide.scope(text).scope == "tiny"
 
 
 def test_api_failure_falls_back_to_the_regex_tables(monkeypatch):

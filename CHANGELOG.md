@@ -2,6 +2,45 @@
 
 All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [SemVer](https://semver.org/).
 
+## [v2.3.1] - 2026-12-11
+
+popup แจ้งเตือนบอกชื่อโปรแกรมและโปรเจค · เพดานรอบ verify เต็มต่อ batch (#1094) · แก้ `codex_early_crash` ที่ไม่ถูกบันทึกใน 2.3.0 · #1083 บางส่วน
+
+### เพดานรอบ verify เต็มต่อ batch (#1094)
+
+- หลัง batch ผ่าน gate/QA แล้ว ระดับ verify มาจาก diff ตั้งแต่ตอนผ่าน: `visual` (เฉพาะนามสกุล css/รูป/ฟอนต์/md และไฟล์ i18n — component ทุกไฟล์ไม่นับ) · `targeted` (โค้ดแอป, จัดไม่ได้) · `full` (schema/migration/auth/token/payment/guard/middleware/manifest ของ dependency/lockfile/script/env/CI/infra/Docker หรือใบเขียนว่าก่อน deploy) · คำสั่งใหม่ `takkub verify-level [--summary]`
+- `assign`/`e2e`/`backlog assign` ไป checker ตัวเดิมซ้ำโดย diff ไม่ถึง full ถูกปฏิเสธพร้อมคำสั่งทางสั้น (รอบแรกของแต่ละตัวไม่ถูกปฏิเสธ) · devops ไม่ถูกปฏิเสธเลย แต่หลังผ่านแล้วและ diff ต่ำกว่า full ทุกใบถูกฝังข้อบังคับ (ห้ามรันเทสทั้งชุด · จำกัดรายชื่อ service เฉพาะเมื่อมีบันทึก build ที่ผ่านให้เทียบ — ตอนนี้ยังไม่มีตัวบันทึก จึงยังไม่จำกัด) · diff เทียบกับสถานะตอน assign checker ครอบทุก repo ของโปรเจค · `qa-gate` ซ้ำถูกลดเป็น `--targeted` ตามไฟล์เทสที่ตรงชื่อเอง (diff visual = ข้าม · มีไฟล์โค้ดที่ไม่มีเทสตรงชื่อ = ไม่ลดระดับ) · ข้ามได้ด้วย `--full-reason` (≥12 ตัวอักษร, เก็บใน ledger) · ไม่มีหน้าต่างถาม
+- รายงาน checker แยก `MUST-FIX` / `BACKLOG` · ข้อ low ลงการ์ดเดียว ไม่เปิดรอบแก้ · `--fail` นับเป็นผ่านเฉพาะรายงานตามรูปแบบที่ MUST-FIX เป็น "ไม่มี" และมีแต่ BACKLOG (อ่านไม่ออก = ไม่ผ่าน)
+- งานเงิน / โครงสร้างตารางฐานข้อมูล / ลบข้อมูล จัดเป็น `deep` (ไม่นับเฉพาะเมื่อคำเงินเป็นของที่ถูกแสดง เช่น สี/ป้ายของยอดเงิน และใบไม่มีคำเชิง logic) · crash dump ของ pane ปิดค่าความลับก่อนเขียนไฟล์
+- done notice ของงานแก้บอกระดับ verify + เหตุผล + ทางสั้น
+- ตัวจัดขนาดงาน: คำตอบจาก model ยกงานเป็น `deep` ได้เฉพาะเมื่อใบมีคำหมวดเสี่ยงจริงและมั่นใจ ≥60% · `tiny`/`normal` ที่เขียนไว้ในหัวใบชนะ
+- `[bg-wait]` ไม่เตือนถ้า process ลูกของ pane ยังใช้ CPU
+- ข้อจำกัด: เพดานทำงานที่คำสั่ง `takkub` และข้อบังคับในใบงาน — ไม่ขวางคำสั่ง `docker` ที่ pane พิมพ์เอง
+
+### คำสั่ง verify ใหม่ (#1094 ข้อ D)
+
+- `takkub qa-gate --only <step>[,<step>]` รันเฉพาะ step ที่ระบุ · `--list-steps` ดูชื่อ step · โปรเจค Node เลือกราย workspace (`web`, `test:apps/web`) หรือราย script (`test:vitest`) ได้ · ผลขึ้น `PARTIAL: ran X of Y` ไม่ขึ้น `GATE: PASS` [no-ui] [no-impact: เพิ่ม flag ไม่ได้ปรับ flow เดิม]
+- `takkub compose-changed [--since <ref>] [--file <compose>]` บอก service ที่ต้อง build จากไฟล์ที่เปลี่ยน พร้อมคำสั่ง `docker compose build` / `up -d --no-deps` · อ่านอย่างเดียว ไม่รัน docker [no-ui] [no-impact: คำสั่งใหม่แบบอ่านอย่างเดียว]
+- รอบ qa-gate ที่ไม่ใช่ชุดเต็ม (targeted, auto-tier, ถูกเพดานลดระดับ) ขึ้น `REDUCED (not a full gate)` ทั้งตาราง บรรทัดสรุป ข้อความจบ และไฟล์รายงาน · ข้ามรอบ (SKIPPED) ออกด้วย exit 4 · ไม่ลดระดับถ้ามีไฟล์โค้ดที่ไม่มีเทสตรงชื่อ [no-ui] [no-impact: ข้อความรายงานชัดขึ้น]
+- `takkub compose-changed` เมื่อไม่แน่ใจ (override/extends/include, lockfile หรือไฟล์ราก, ไม่มี git, ไม่ได้ใส่ `--since` และไม่มีบันทึก build ที่ผ่านให้เทียบ) สั่ง build ทุก service พร้อมเหตุผล [no-ui] [no-impact: กติกา build ระวังขึ้น]
+
+### แจ้งเตือนมุมจอ
+
+- หัว popup เป็น `agent-takkub` (dev = `agent-takkub [dev]`) พร้อมไอคอนของเรา ไม่ใช่ `Python` — Windows ตั้ง AppUserModelID ของแต่ละ instance (เขียนเฉพาะ key ของตัวเองใต้ `HKCU\Software\Classes\AppUserModelId`)
+- หัวข้อบอก โปรเจค · ตำแหน่ง · เหตุการณ์ (ภาษาไทย) · เนื้อหาเป็นประโยคผลลัพธ์จากรายงาน + provider · model · งานที่ `--fail` ขึ้นไอคอนเตือน "ทำไม่สำเร็จ"
+- คลิก popup → ดึงหน้าต่างขึ้นมาและสลับไปโปรเจค/pane นั้น (ถ้าคลิกอันเก่า จะไปที่เป้าของอันล่าสุด)
+- ข้อจำกัด: macOS ยังขึ้นชื่อ/ไอคอนของ Python (ต้องมี app bundle จริง) · ยังไม่ได้ทดสอบบน macOS
+
+### แก้บั๊ก
+
+- **#1083 (บางส่วน)** pane ใหม่ได้เลข session generation ซ้ำกับ pane ที่เพิ่งปิด (นับใหม่จาก 1 ทุก pane object) → exit ที่มาช้าของ session เก่าผ่าน guard ได้ · เลขนับรวมทั้ง process แล้ว
+- `codex_early_crash` ไม่ถูกบันทึกเลยใน 2.3.0 — handler ของ pane เรียก `terminate()` ก่อน ทำให้การตายเองถูกอ่านว่าเราสั่ง kill · อ่านธงที่จดก่อน handler ทุกตัว (`exit_was_requested`)
+- **#1083 หลักฐานครั้งหน้า** — pane (ทุก provider) exit ≠0 โดยไม่มี done ภายใน 60 วิหลังรับงานจากคิว → event `queued_handoff_exit` + จอสุดท้ายใน `runtime/pane_crash_dumps/` (เก็บ 30 ไฟล์) · ยังไม่รู้สาเหตุที่ exit 1 — issue ยังเปิด
+
+### อื่น ๆ
+
+- เทส failover ของ #1083 ไม่อ่านสถานะล็อกอิน claude/codex จริงของเครื่องที่รันอีกแล้ว
+
 ## [v2.3.0] - 2026-12-11
 
 หน้าจอ cockpit ใหม่ทั้งชุด (HTML) มืด/สว่าง · ออฟฟิศ 3D · ถอด Graft และตัวเขียนลง Obsidian vault · แก้ issue #1080 #1081 #1082 #1083 (บางส่วน) #1084 #1085 #1086 #1087 #1088 #1090 #1091 #1092 #1093 · เตรียมการในชื่อ 2.2.72 ซึ่งไม่ได้ปล่อย

@@ -198,6 +198,9 @@ sequenceDiagram
 | `takkub provider install <name>` | Install one provider CLI (Codex / OpenCode) |
 | `takkub provider model <name> [<model>]` | Show or set the model a provider spawns with (`--clear` to reset) |
 | `takkub provision` | Install / repair plugins + browser tools |
+| `takkub qa-gate --only <step>` / `--list-steps` | Run just some gate steps (reported as `PARTIAL`, never as a pass) |
+| `takkub verify-level` | Read-only: whether the changes since the last pass need a visual, targeted or full check |
+| `takkub compose-changed --since <ref>` | Read-only: which compose services to rebuild, with the commands |
 
 ---
 

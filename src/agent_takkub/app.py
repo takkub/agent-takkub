@@ -1259,6 +1259,15 @@ def main(argv: list[str] | None = None) -> int:
     _check_cli_bin_present()
     _reconcile_inherited_pane_env()
     _log_instance_boot()
+    # Before any window: Windows takes the toast/taskbar identity from this.
+    dev_instance = config.DATA_HOME == config.REPO_ROOT
+    try:
+        from . import desktop_toast
+
+        icon = Path(__file__).parent / "static" / "icon.png"
+        desktop_toast.set_windows_identity(dev_instance, icon)
+    except Exception as e:
+        _boot_log(f"[app-identity] not applied: {e!r}")
     # UI stalls: the Qt thread waited a full Windows timer tick for the GIL
     # after every small syscall — see gil_handoff.py for the measurements.
     try:
@@ -1277,7 +1286,7 @@ def main(argv: list[str] | None = None) -> int:
         _boot_log(f"[cached-read] ui-thread mode not applied: {e!r}")
     _bootstrap_prod_claude_profile()
     _load_custom_roles()
-    _set_macos_app_name("agent-takkub")
+    _set_macos_app_name("agent-takkub [dev]" if dev_instance else "agent-takkub")
 
     # Check effective port file before constructing QApplication so any socket
     # probe runs outside the Qt main thread event loop. If dead, remove the

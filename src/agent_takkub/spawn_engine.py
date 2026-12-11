@@ -330,6 +330,67 @@ def _log_pane_exit_diagnostic(
         return ""
 
 
+# #1083: how long after taking a task off the queue an exit still counts as the
+# handoff failing, and how many screen dumps of such exits are kept.
+QUEUED_HANDOFF_EXIT_WINDOW_S = 60
+_PANE_CRASH_DUMP_KEEP = 30
+
+
+def _log_queued_handoff_exit(
+    engine, role_name: str, project: str, exit_code: int | None, provider: str, session
+) -> None:
+    """Evidence for a pane (any provider) that died non-zero, without a done,
+    just after taking a queued task: `queued_handoff_exit` event plus a screen
+    dump in runtime/pane_crash_dumps/. Never raises."""
+    try:
+        key = _exit_key(project, role_name)
+        ps = getattr(engine, "_pane_state", {}).get(key)
+        queued_ts = getattr(ps, "queued_assign_ts", None)
+        now = time.time()
+        if not exit_code or not queued_ts or now - queued_ts > QUEUED_HANDOFF_EXIT_WINDOW_S:
+            return
+        if getattr(engine, "_last_done_ts", {}).get(key, 0) >= queued_ts:
+            return
+        pane = getattr(engine, "_panes_by_project", {}).get(project, {}).get(role_name)
+        spawn_ts = getattr(getattr(pane, "model", None), "spawn_ts", 0)
+        facts = {
+            "role": role_name,
+            "project": project,
+            "provider": provider,
+            "exit_code": exit_code,
+            "time_to_exit_s": round(now - spawn_ts, 1) if spawn_ts else None,
+            "since_queued_s": round(now - queued_ts, 1),
+            "session_generation": getattr(session, "session_generation", None),
+            "killed_by_us": getattr(session, "exit_was_requested", False) is True,
+            "resumed": bool(getattr(ps, "last_spawn_resumed", False)),
+            "task_id": str(getattr(ps, "task_id", None) or "")[:8],
+        }
+        dump = ""
+        try:
+            from .secret_redact import redact_screen
+
+            screen = "\n".join(str(ln).rstrip() for ln in session.display_lines()).rstrip()
+            # The env/.env values this pane held (#853) never reach disk.
+            pairs = getattr(session, "__dict__", {}).get("_transcript_redaction_pairs", [])
+            screen = redact_screen(screen, pairs)
+            _from_orch("ensure_runtime")()
+            dump_dir = _from_orch("RUNTIME_DIR") / "pane_crash_dumps"
+            dump_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%dT%H%M%S%f")
+            safe_project = project.replace("/", "_").replace("\\", "_")
+            path = dump_dir / f"{stamp}-{safe_project}-{role_name}.log"
+            head = "\n".join(f"{k}: {v}" for k, v in facts.items())
+            path.write_text(f"{head}\n\n## last screen\n{screen}\n", encoding="utf-8")
+            dump = str(path)
+            for old in sorted(dump_dir.glob("*.log"))[:-_PANE_CRASH_DUMP_KEEP]:
+                old.unlink(missing_ok=True)
+        except Exception:
+            _log.exception("pane crash dump failed")
+        _from_orch("_log_event")("queued_handoff_exit", **facts, dump=dump)
+    except Exception:
+        _log.exception("queued handoff exit evidence failed")
+
+
 def _account_for_spawn(project_ns: str, provider: str) -> str | None:
     """Another logged-in account while the project's own is still spent
     (`limit_autoresume.account_for_spawn`); never blocks a spawn."""
@@ -1033,6 +1094,9 @@ class PaneState:
     # can scan the artifacts dir for screenshots newer than the assignment
     # (issue #5 — screenshot evidence auto-attach). 0.0 = never assigned.
     assign_ts: float = 0.0
+    # Wall-clock of the last task this pane took off the pending-assignment
+    # queue (#1083, the `queued_handoff_exit` evidence window).
+    queued_assign_ts: float = 0.0
     # Per-task hard elapsed-time limit (#655512b2); no token cap (user 2026-10-24).
     task_budget_halted: bool = False
     # Seconds of the current task the machine spent asleep (#1059) — taken
@@ -1136,6 +1200,10 @@ class PaneState:
     # screen unchanged" clock + whether this episode's Lead notice went out.
     bg_wait_since_ts: float = 0.0
     bg_wait_notified: bool = False
+    # #1094: CPU of the pane's child processes across samples of that wait.
+    bg_cpu_sample_ts: float = 0.0
+    bg_cpu_snapshot: dict | None = None
+    bg_cpu_busy: bool = False
     # #1016 progress throttle: when the last progress notice went to Lead,
     # and the latest update held since (with how many it stands for).
     progress_notice_ts: float = 0.0
@@ -5296,7 +5364,7 @@ class SpawnEngineMixin:
         # Our own kill (close / shutdown), or a clean exit after this session
         # already reported done, is not a crash.
         done_ts = (vars(self).get("_last_done_ts") or {}).get(ekey)
-        intentional = getattr(session, "terminate_requested", None) is True or (
+        intentional = getattr(session, "exit_was_requested", None) is True or (
             exit_code == 0 and done_ts is not None and done_ts >= (spawn_ts or 0)
         )
 
@@ -5547,6 +5615,8 @@ class SpawnEngineMixin:
             and pane.session is not session
         ):
             return
+        # Before the state check: an exit the pane filed as expected still counts.
+        _log_queued_handoff_exit(self, role_name, project, exit_code, _prov, session)
         if pane is None or pane.state != "exited":
             return
 

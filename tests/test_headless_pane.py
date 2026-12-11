@@ -62,7 +62,7 @@ def test_attach_session_binds_session_and_marks_active(qapp: QCoreApplication) -
     assert pane.session is session
     assert pane.state == "active"
     assert pane._session_cwd == "/tmp/project"
-    assert pane._session_generation == 1
+    assert pane._session_generation > 0
     session.bytesIn.connect.assert_called_once_with(pane._mark_output_ts)
     session.processExited.connect.assert_called_once()
 

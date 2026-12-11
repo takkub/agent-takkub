@@ -795,7 +795,81 @@ def cmd_e2e(args: argparse.Namespace) -> dict:
     return resp
 
 
+def _verify_project() -> str:
+    return _from_project() or config.active_project()[0] or "default"
+
+
 def cmd_assign(args: argparse.Namespace) -> dict:
+    """`takkub assign`, behind the verify ladder."""
+    role = (getattr(args, "role", "") or "").strip().lower()
+    if role.split("#", 1)[0] == "reviewer":
+        role = {"e2e": "qa", "ui": "critic"}.get(getattr(args, "mode", None) or "", role)
+
+    def read_task() -> str:
+        task_file = getattr(args, "task_file", None)
+        if task_file:
+            return Path(task_file).read_text(encoding="utf-8")
+        return getattr(args, "task", "") or ""
+
+    return _behind_ladder(args, role, read_task, lambda: _cmd_assign(args))
+
+
+def _behind_ladder(args: argparse.Namespace, role: str, read_task, send) -> dict:
+    """Run *send* behind the verify ladder (#1094): a full round the batch
+    already passed is refused unless the diff is full-tier or a reason is given.
+    devops is never refused: its task is only given limits (`constrain_devops`).
+    The ladder only ever refuses on evidence — its own failure lets it through."""
+    from . import verify_ladder
+
+    kind = project = note = None
+    devops = role.split("#", 1)[0] == "devops"
+    cwd = getattr(args, "cwd", None) or os.getcwd()
+    try:
+        task = read_task()
+        kind = verify_ladder.round_kind(role)
+        full_reason = getattr(args, "full_reason", None) or ""
+        if devops:
+            project = _verify_project()
+            note = verify_ladder.constrain_devops(
+                project, role, cwd, task=task, full_reason=full_reason
+            )
+        if kind:
+            project = _verify_project()
+            decision = verify_ladder.check_repeat(
+                project,
+                kind,
+                role=role,
+                task=task,
+                full_reason=full_reason,
+                cwd=cwd,
+            )
+            if not decision.allowed:
+                return {"ok": False, "msg": decision.message, "exit_code": 4}
+            note = decision.message
+    except Exception as exc:
+        print(f"warn: verify ladder skipped: {exc}", file=sys.stderr)
+    resp = send()
+    if devops and note:
+        if resp.get("ok"):
+            resp = {**resp, "msg": f"{resp.get('msg', '')}\n[{note}]"}
+        else:
+            try:
+                verify_ladder.clear_constraint(project, role)
+            except Exception as exc:
+                print(f"warn: verify ladder not cleared: {exc}", file=sys.stderr)
+    if kind and project and resp.get("ok"):
+        try:
+            verify_ladder.start_round(
+                project, role, kind, cwd, plan=bool(getattr(args, "plan", False))
+            )
+        except Exception as exc:
+            print(f"warn: verify ladder not recorded: {exc}", file=sys.stderr)
+        if note:
+            resp = {**resp, "msg": f"{resp.get('msg', '')}\n[{note}]"}
+    return resp
+
+
+def _cmd_assign(args: argparse.Namespace) -> dict:
     task_text, task_err = _resolve_text_or_file(
         getattr(args, "task", None),
         getattr(args, "task_file", None),
@@ -1966,6 +2040,7 @@ def cmd_done(args: argparse.Namespace) -> dict:
     note, error = _note_with_impact_evidence(args)
     if error:
         return {"ok": False, "msg": error}
+    _verify_before_done(note, args)
     global _response_timeout_override
     _response_timeout_override = _DONE_RESPONSE_TIMEOUT_S
     try:
@@ -1989,7 +2064,54 @@ def cmd_done(args: argparse.Namespace) -> dict:
                 "`takkub list` in a minute (the report may still arrive); if your task "
                 f'is still working, resend: takkub done --note-file "{saved}"{flags}',
             }
+    if resp.get("ok") and _from_role():
+        try:
+            from . import verify_ladder
+
+            ok = not any(getattr(args, f, False) for f in ("fail", "blocked", "cancelled"))
+            ok = ok and not verify_ladder.split_findings(note)[0]
+            verify_ladder.finish_round(_verify_project(), _from_role(), ok)
+        except Exception as exc:
+            print(f"warn: verify ladder not recorded: {exc}", file=sys.stderr)
     return resp
+
+
+def _verify_before_done(note: str, args: argparse.Namespace) -> None:
+    """#1094, never blocks a report: a checker's `--fail` whose only findings
+    are BACKLOG ones is a PASS; a fixer's report carries the verify level of
+    what it changed to the Lead's done notice."""
+    role = (_from_role() or "").split("#", 1)[0]
+    if not role:
+        return
+    try:
+        from . import verify_ladder
+
+        if role not in verify_ladder.CHECKER_ROLES:
+            verify_ladder.stash_notice(_verify_project(), _from_role(), os.getcwd())
+            return
+        if getattr(args, "fail", False) and verify_ladder.backlog_only(note):
+            args.fail = False
+            print("note: MUST-FIX ว่าง เหลือแต่ข้อ BACKLOG — รายงานนี้นับเป็น PASS", file=sys.stderr)
+    except Exception as exc:
+        print(f"warn: verify ladder skipped: {exc}", file=sys.stderr)
+
+
+def cmd_verify_level(args: argparse.Namespace) -> dict:
+    """`takkub verify-level` (#1094) — read-only: how much checking the changes
+    since the batch's last PASS deserve; `--summary` for the end of a batch."""
+    from . import verify_ladder
+
+    project = _verify_project()
+    if getattr(args, "summary", False):
+        _utf8_print(verify_ladder.summary(project))
+        return {"ok": True, "msg": "", "quiet": True}
+    cwd = getattr(args, "cwd", None) or os.getcwd()
+    found = verify_ladder.current_level(project, cwd)
+    if found is None:
+        return {"ok": True, "msg": "ยังไม่มีรอบที่ผ่านใน batch นี้ — รอบแรกรันตามปกติ"}
+    level, why, files = found
+    route = "รอบเต็มได้" if level == "full" else verify_ladder.short_route(level, files)
+    return {"ok": True, "msg": f"verify level: {level} — {why}\n{route}"}
 
 
 def cmd_ma(args: argparse.Namespace) -> dict:
@@ -3216,15 +3338,24 @@ def cmd_backlog(args: argparse.Namespace) -> dict:
             )
         )
     if sub == "assign":
-        return _request(
-            _with_project(
-                {
-                    "cmd": "backlog-assign",
-                    "id": args.id,
-                    "role": args.role,
-                    "from": _from_role(),
-                }
-            )
+
+        def read_card() -> str:
+            from . import backlog
+
+            card = backlog.get_item(_verify_project(), args.id) or {}
+            return f"{card.get('title', '')}\n{card.get('detail', '')}"
+
+        payload = {
+            "cmd": "backlog-assign",
+            "id": args.id,
+            "role": args.role,
+            "from": _from_role(),
+        }
+        return _behind_ladder(
+            args,
+            (args.role or "").strip().lower(),
+            read_card,
+            lambda: _request(_with_project(payload)),
         )
     if sub == "start":
         return _request(
@@ -4519,29 +4650,137 @@ def cmd_qa_gate(args: argparse.Namespace) -> dict:
     lives in `.qa_gate` so it stays testable without going through argparse."""
     import shlex
 
-    from .qa_gate import render_table, run_gate
+    from .qa_gate import available_steps, render_table, run_gate, worktree_root
 
+    if getattr(args, "list_steps", False):
+        names = [s.name for s in available_steps(worktree_root())]
+        _utf8_print("\n".join(names))
+        return {"ok": bool(names), "msg": f"{len(names)} step(s)", "exit_code": int(not names)}
+    only = getattr(args, "only", None)
+    if only is not None:
+        only = [n.strip() for item in only for n in item.split(",") if n.strip()]
     exec_prefix = shlex.split(args.exec_cmd) if getattr(args, "exec_cmd", None) else None
-    report = run_gate(
-        targeted=args.targeted,
-        v2_flags=args.v2_flags,
-        exec_prefix=exec_prefix,
-        auto=bool(getattr(args, "auto", False)),
-    )
+    auto = bool(getattr(args, "auto", False))
+    targeted = args.targeted
+    # `--auto` is the batch gate too (it reads the cumulative diff, so after a
+    # pass it would pick the same tier again).
+    full_round = not (targeted or only is not None)
+    lowered = None
+    started = time.time()
+    checked: dict = {}  # the tree as this gate starts: later edits are unverified
+    if full_round:
+        try:
+            from . import verify_ladder
+
+            checked = verify_ladder.snapshot(os.getcwd(), _verify_project())
+        except Exception as exc:
+            print(f"warn: verify ladder snapshot failed: {exc}", file=sys.stderr)
+    if full_round:
+        # #1094: a gate the batch already passed is lowered, not asked about.
+        try:
+            from . import verify_ladder
+
+            decision = verify_ladder.check_repeat(
+                _verify_project(),
+                verify_ladder.GATE,
+                full_reason=getattr(args, "full_reason", None) or "",
+                cwd=os.getcwd(),
+            )
+        except Exception as exc:
+            print(f"warn: verify ladder skipped: {exc}", file=sys.stderr)
+        else:
+            if not decision.allowed and decision.level == "visual":
+                return {
+                    # non-zero: `qa-gate && deploy` must not read a skip as a pass
+                    "ok": False,
+                    "msg": f"qa-gate: SKIPPED (ไม่ได้รัน ไม่ใช่ผลผ่าน)\n{decision.message}",
+                    "exit_code": 4,
+                }
+            if not decision.allowed:
+                tests = verify_ladder.related_tests(decision.files, os.getcwd())
+                if not tests:
+                    return {"ok": False, "msg": decision.message, "exit_code": 4}
+                uncovered = [
+                    f
+                    for f in decision.files
+                    if verify_ladder.classify_file(f) != "visual"
+                    and not verify_ladder.related_tests((f,), os.getcwd())
+                ]
+                if uncovered:
+                    # lowering would leave these untested: run the full gate
+                    print(
+                        f"qa-gate: ไม่ลดระดับ — ไม่มีไฟล์เทสตรงชื่อของ {' '.join(uncovered[:5])}",
+                        file=sys.stderr,
+                    )
+                else:
+                    targeted, auto, lowered = tests, False, decision
+                    print(
+                        f"qa-gate: REDUCED (not a full gate) ลดเหลือ --targeted {' '.join(tests)}\n"
+                        f"{decision.message}",
+                        file=sys.stderr,
+                    )
+    try:
+        report = run_gate(
+            targeted=targeted,
+            v2_flags=args.v2_flags,
+            exec_prefix=exec_prefix,
+            auto=auto,
+            only=only,
+        )
+    except ValueError as e:
+        return {"ok": False, "msg": f"qa-gate: {e}", "exit_code": 2}
+    if lowered is not None:
+        report.reduced = f"verify ladder lowered the gate to --targeted {' '.join(targeted)}"
     _utf8_print(render_table(report))
+    label = getattr(report, "not_full", "")
+    if lowered is None and full_round and not report.ok:
+        try:
+            from . import verify_ladder
+
+            verify_ladder.drop_pass(_verify_project(), verify_ladder.GATE)
+        except Exception as exc:
+            print(f"warn: verify ladder not recorded: {exc}", file=sys.stderr)
+    if lowered is None and full_round and report.ok and not report.env_gap and not report.partial:
+        try:
+            from . import verify_ladder
+
+            verify_ladder.record_pass(
+                _verify_project(),
+                verify_ladder.GATE,
+                os.getcwd(),
+                role=_from_role() or "",
+                started=started,
+                snap=checked,
+            )
+        except Exception as exc:
+            print(f"warn: verify ladder not recorded: {exc}", file=sys.stderr)
     if report.ok and report.env_gap:
         # #401: nothing is actually broken, but the run didn't fully cover
         # the project (a tool is missing from its environment) — a distinct
         # exit code so a caller can tell this apart from both a clean pass
         # and a real failure without scraping stdout.
+        gap = "qa-gate: environment gap — see table above (not a code/test failure, #401)"
         return {
             "ok": False,
-            "msg": "qa-gate: environment gap — see table above (not a code/test failure, #401)",
+            "msg": f"qa-gate: {label}\n{gap}" if label else gap,
             "exit_code": report.exit_code,
         }
     if report.ok:
-        return {"ok": True, "msg": "qa-gate: all steps passed", "exit_code": 0}
-    return {"ok": False, "msg": "qa-gate: failed — see table above", "exit_code": report.exit_code}
+        msg = f"qa-gate: {label} — the steps that ran passed" if label else ""
+        return {"ok": True, "msg": msg or "qa-gate: all steps passed", "exit_code": 0}
+    failed = f"qa-gate: {label} — failed" if label else "qa-gate: failed"
+    return {"ok": False, "msg": f"{failed} — see table above", "exit_code": report.exit_code}
+
+
+def cmd_compose_changed(args: argparse.Namespace) -> dict:
+    """`takkub compose-changed` (#1094) — pure-local, never runs docker."""
+    from .smoke_gate import compose_changed_report
+
+    try:
+        _utf8_print(compose_changed_report(Path.cwd(), since=args.since, file=args.file))
+    except (ValueError, OSError) as e:
+        return {"ok": False, "msg": f"compose-changed: {e}", "exit_code": 2}
+    return {"ok": True, "msg": "compose-changed: nothing was run", "exit_code": 0}
 
 
 def _cmd_migrate_restore_v1(engine, args: argparse.Namespace) -> list:

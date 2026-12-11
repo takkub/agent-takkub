@@ -47,7 +47,7 @@ _DEEP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "auth",
         re.compile(
             r"\b(?:auth|authentication|authorization|oauth|jwt|login|logout|signin|signup"
-            r"|password|permission|privilege|otp|2fa|mfa|rate[\s_-]?limit)\b"
+            r"|passwords?|permission|privilege|otp|2fa|mfa|rate[\s_-]?limit)\b"
             r"|(?:bypass|skip|disable|remove)\s*(?:verif|valid|signature|sanitiz|auth|check)"
             r"|(?:verif|valid|signature|sanitiz|auth|check).*(?:bypass|skip|disable|remove)"
             r"|(?:admin|role|session)[\s\-_]*(?:permission|access|based|privilege|panel|timeout|expiry|cookie|hijack|fixation)"
@@ -87,6 +87,35 @@ _DEEP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(?:payments?|stripe|paypal|billing|invoices?|checkout[_-]?sessions?)\b"
             r"|จ่ายเงิน|ชำระเงิน",
+            re.I,
+        ),
+    ),
+    # #1094: money moving, stored tables and data removal. A bare "wallet" or
+    # UI "ตาราง" is not enough; the wording has to say what happens to it.
+    (
+        "money",
+        re.compile(
+            r"(?:ตัด|หัก|เติม|โอน|คืน|ถอน|ยอด)เงิน|ค่าธรรมเนียม"
+            r"|\b(?:refunds?|debit|withdraw(?:al)?|top[\s-]?up|payouts?)\b"
+            r"|\bwallet\s+(?:balance|transactions?)\b|\bcharge\s+(?:the\s+)?(?:card|customer)",
+            re.I,
+        ),
+    ),
+    (
+        "db-table",
+        re.compile(
+            r"โครงสร้าง(?:ของ)?ตาราง|คอลัมน์(?:ใน|ของ)?\s*ตาราง|ฐานข้อมูล"
+            r"|\b(?:add|drop|alter|rename)\s+(?:a\s+|the\s+)?columns?\b"
+            r"|\b(?:alter|drop|truncate)\s+table\b|\b(?:database|db)\s+tables?\b",
+            re.I,
+        ),
+    ),
+    (
+        "data-delete",
+        re.compile(
+            r"ลบ(?:ทิ้ง)?\s*(?:ข้อมูล|บัญชี|ประวัติ|เรคคอร์ด)|ล้างข้อมูล"
+            r"|\b(?:delete|purge|wipe|erase)\s+(?:\w+\s+){0,3}?"
+            r"(?:data(?!\s*-?\s*attr)|records?|rows?|users?|customers?|accounts?|database)\b",
             re.I,
         ),
     ),
@@ -526,9 +555,34 @@ def _explicit_scope_marker(text: str) -> str | None:
     first_line = (text or "").split("\n", 1)[0]
     m = _SCOPE_MARKER_RE.search(first_line)
     if not m:
+        # #1094: Lead writing "tiny" in the headline is the same call, unless
+        # the task names a real risk category.
+        if _BARE_TINY_RE.search(first_line) and not has_risk_evidence(text):
+            return "tiny"
         return None
     tier = (m.group(1) or m.group(2) or "").lower()
     return tier if tier in SCOPE_TIERS else None
+
+
+# A label at the start (after ids/tags) or end of the headline, never a word
+# inside a sentence ("this is not a tiny change").
+_BARE_TINY_RE = re.compile(
+    r"^\W*(?:\[[^\]]*\]\s*|[A-Z]{0,3}#?\d+\s+)*[\[(]?tiny(?![\w-])"
+    r"|(?:[\[(:：—–|-]\s*)tiny\s*[\])]?\s*$",
+    re.I,
+)
+# Moving or losing stored data, worded in ways the category table misses.
+_DATA_RISK_RE = re.compile(
+    r"ข้อมูล(?:ต้อง)?(?:ไม่)?หาย|data\s*loss|ย้าย\s*(?:ข้อมูล|storage|database|ฐานข้อมูล|db\b)",
+    re.I,
+)
+
+
+def has_risk_evidence(text: str) -> bool:
+    """True when the task text names a deep category it would act on (not one
+    only quoted, referenced or forbidden) — the proof `deep` needs (#1094)."""
+    cleaned = _clean_analysis(text or "")
+    return bool(_deep_categories(cleaned)[0]) or bool(_DATA_RISK_RE.search(text or ""))
 
 
 def _near(text: str, m: re.Match[str], radius: int = 22) -> str:
@@ -542,11 +596,53 @@ def _near(text: str, m: re.Match[str], radius: int = 22) -> str:
     return f"{prefix}{snippet}{suffix}"
 
 
+# #1094: money WORDS that are the thing a screen shows ("ปรับสียอดเงิน",
+# "label on the refund button") are not money logic. A UI word elsewhere in the
+# task proves nothing: "เติมเงินแล้วยอดไม่ขึ้น แก้ข้อความ error" is a money bug.
+_SHOWN_BEFORE_RE = re.compile(
+    r"(?:สี|ขนาด(?:ตัวอักษร)?|จัดวาง|จัดตำแหน่ง|ฟอนต์|ไอคอน|ข้อความ|ป้าย|คำผิด"
+    r"|\b(?:css|colou?rs?|icons?|labels?|wordings?|fonts?|align(?:ment)?|paddings?|margins?|spacings?))"
+    r"(?:\s|ของ|ตัวเลข|ปุ่ม|ป้าย|หัวข้อ|ช่อง|บน|ใน|\b(?:of|on|in|for|the|an?)\b)*$",
+    re.I,
+)
+_SHOWN_AFTER_RE = re.compile(
+    r"(?:\s*(?:button|screen))?\s*(?:labels?|icons?|text|colou?rs?|fonts?|titles?|wordings?)\b"
+    r"|\s*(?:ให้)?\s*(?:ชิดขวา|ชิดซ้าย|อยู่กึ่งกลาง|กึ่งกลาง|เป็นสี)",
+    re.I,
+)
+# Any of these in the same task and the risky side wins, whatever the UI words say.
+_MONEY_LOGIC_RE = re.compile(
+    r"คำนวณ|สูตร|ยอดรวม|ปัดเศษ|ส่วนลด|ภาษี|ตาราง|ฐานข้อมูล|บันทึก|ลบ|ธุรกรรม|ยอดคงเหลือ"
+    r"|(?<!คำ)ผิด|ไม่ตรง|ซ้ำ|บั๊ก|ระบบ|ฟีเจอร์"
+    r"|\b(?:logic|calculat\w*|formulas?|totals?|round(?:ing)?|discounts?|tax(?:es)?|vat|tables?"
+    r"|quer(?:y|ies)|api|endpoints?|sav(?:e|es|ed|ing)|records?|delet\w*|remov\w*|bug|server"
+    r"|backend|database|db|schema|webhook|gateway|stripe|paypal|transactions?|balance|handler"
+    r"|validat\w*|implement|feature)\b",
+    re.I,
+)
+_MONEY_CATEGORIES = frozenset({"money", "payment"})
+
+
+def _money_only_shown(text: str) -> bool:
+    """True when there is no logic signal and every money word is a displayed object."""
+    if _MONEY_LOGIC_RE.search(text):
+        return False
+    return all(
+        _SHOWN_BEFORE_RE.search(text[: m.start()]) or _SHOWN_AFTER_RE.match(text, m.end())
+        for name, pattern in _DEEP_PATTERNS
+        if name in _MONEY_CATEGORIES
+        for m in pattern.finditer(text)
+    )
+
+
 def _deep_categories(text: str) -> tuple[set[str], tuple[str, str] | None]:
     """Return `(set of matched deep category names, first (name, sample))`."""
+    shown_only = _money_only_shown(text)
     names: set[str] = set()
     first: tuple[str, str] | None = None
     for signal_name, pattern in _DEEP_PATTERNS:
+        if shown_only and signal_name in _MONEY_CATEGORIES:
+            continue
         m = pattern.search(text)
         if m:
             names.add(signal_name)

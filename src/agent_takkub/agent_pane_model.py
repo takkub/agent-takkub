@@ -19,9 +19,20 @@ call sites need no changes.
 
 from __future__ import annotations
 
+import itertools
+
 from .pty_session import PtySession
 from .roles import LEAD, Role
 from .token_meter import effective_context_limit, format_tokens, usage_color
+
+# Process-wide, not per pane (#1083): a closed teammate's pane object is thrown
+# away, and a per-object counter gave its replacement the same generation 1, so
+# the old session's late exit passed every "is this still my session" guard.
+_GENERATIONS = itertools.count(1)
+
+
+def next_session_generation() -> int:
+    return next(_GENERATIONS)
 
 
 class AgentPaneModel:

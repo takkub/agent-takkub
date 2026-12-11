@@ -417,8 +417,8 @@ class MainWindowUpdateMixin:
             tray.show()
         if tray.isVisible():
             tray.showMessage(
-                "Cockpit update available",
-                label,
+                "มีอัปเดตใหม่",
+                f"มี {n_behind} commit ใหม่ — กดปุ่มอัปเดตใน cockpit",
                 QSystemTrayIcon.MessageIcon.Information,
                 8_000,
             )

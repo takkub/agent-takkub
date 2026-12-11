@@ -75,6 +75,8 @@ ENV_MODE = "TAKKUB_DECIDE_MODE"
 # only wastes ceremony. 0.70 sits well under every confidence observed on the
 # 2026-09-21 probe (0.89-1.00), so it fires on genuine ambiguity, not routinely.
 CONFIDENCE_FLOOR = 0.70
+# Below this an unsure answer may not raise a task to deep on its own (#1094).
+DEEP_RAISE_FLOOR = 0.60
 
 # Diagnostics only: shadow rows stop being appended past this size rather than
 # racing `orchestrator_text._append_event_lines` for the rotation.
@@ -264,6 +266,11 @@ def scope(task_text: str) -> ScopeDecision:
     active = mode()
     if active == "off" or not (task_text or "").strip():
         return local
+    # #1094: a tier Lead wrote down wins unless the task names a real risk.
+    if task_scope._explicit_scope_marker(task_text) in ("tiny", "normal") and not (
+        task_scope.has_risk_evidence(task_text)
+    ):
+        return local
 
     if active == "shadow" or _on_qt_main_thread():
         try:
@@ -307,6 +314,19 @@ def scope(task_text: str) -> ScopeDecision:
         reason = (
             f"jev {model} ไม่มั่นใจ ({tier} ที่ {conf:.0%}{ro_note}) "
             f"— ยกไปทางที่ปลอดภัยกว่าระหว่าง jev/{tier} กับ ตารางเดิม/{local.scope}: {chosen}"
+        )
+
+    # #1094: only the model can raise to deep what the table did not, and it
+    # takes both a risk category in the text and a confident answer.
+    if (
+        chosen == "deep"
+        and local.scope != "deep"
+        and (conf < DEEP_RAISE_FLOOR or not task_scope.has_risk_evidence(task_text))
+    ):
+        chosen, source = local.scope, "no-evidence"
+        reason = (
+            f"jev {model} ว่า deep ({conf:.0%}) แต่ในใบไม่มีหลักฐานหมวดเสี่ยง "
+            f"(schema/migration/auth/…) หรือมั่นใจต่ำ — ใช้ {chosen}"
         )
 
     _log(
