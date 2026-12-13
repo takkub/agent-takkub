@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import types
 
@@ -78,20 +79,27 @@ def test_newest_written_rollout_wins_when_two_are_open(monkeypatch, tmp_path):
 
 def test_live_lookup_runs_off_the_ui_thread_and_is_cached(monkeypatch):
     calls = []
+    started = threading.Event()
+    release = threading.Event()
 
     def slow_lookup(pid):
-        calls.append(pid)
-        time.sleep(0.2)
+        calls.append((pid, threading.current_thread()))
+        started.set()
+        release.wait(timeout=10)
         return ("sid", "cwd")
 
     monkeypatch.setattr(notify, "_open_codex_rollout", slow_lookup)
     monkeypatch.setattr(notify, "_live_rollout", {})
     monkeypatch.setattr(notify, "_live_rollout_inflight", set())
-    t0 = time.monotonic()
-    assert notify._codex_live_session(7) is None  # first call never blocks
-    assert time.monotonic() - t0 < 0.1
+    try:
+        assert notify._codex_live_session(7) is None
+        assert started.wait(timeout=10)
+        assert calls[0][1] is not threading.current_thread()
+        assert notify._codex_live_session(7) is None
+    finally:
+        release.set()
     deadline = time.monotonic() + 3
     while notify._codex_live_session(7) is None and time.monotonic() < deadline:
         time.sleep(0.05)
     assert notify._codex_live_session(7) == ("sid", "cwd")
-    assert calls == [7]
+    assert [pid for pid, _ in calls] == [7]
