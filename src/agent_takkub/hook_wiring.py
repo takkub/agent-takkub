@@ -204,6 +204,7 @@ def _rendered_settings(*, concise: bool = False, remote_control: bool = True) ->
     pre_tool_use: list[dict] = [
         {"matcher": "", "hooks": [{"type": "command", "command": "takkub _context-guard"}]},
         guard_hook_fragment("Bash"),
+        guard_hook_fragment("Read"),
         guard_hook_fragment("Edit"),
         guard_hook_fragment("Write"),
         # #617: MCP-tool activity stamp — BEFORE the call so a genuinely-long

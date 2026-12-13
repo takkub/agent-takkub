@@ -239,7 +239,7 @@
     if (hd.usageText) {
       usage = '<span class="me mo">' + esc(hd.usageText) + '</span>' + (hd.usagePct != null ? '<span class="bar" style="width:70px"><i style="width:' + Math.min(100, hd.usagePct) + '%"></i></span>' : '');
     }
-    var h2 = role(hd.label, hd.color) + '<span class="mu">' + esc(hd.project) + '</span>' + (hd.provider ? '<span class="me mo">' + esc(hd.provider.replace(' · ', ' · ')) + '</span>' : '') + chip +
+    var h2 = role(hd.label, hd.color) + '<span class="mu">' + esc(hd.project) + '</span>' + (hd.provider ? '<span class="me mo">' + esc(hd.provider) + '</span>' : '') + chip +
       '<span class="sp"></span>' + usage +
       '<button class="ic" data-act="paneAction" data-action="scrollBottom" aria-label="เลื่อนลงล่างสุด" title="เลื่อนลงล่างสุด">' + I('bottom') + '</button>' +
       '<button class="ic" data-act="palette" aria-label="ค้นหาโปรเจค pane การตั้งค่า" title="ค้นหาโปรเจค / pane / การตั้งค่า (Ctrl+K)">' + I('search') + '</button>' +

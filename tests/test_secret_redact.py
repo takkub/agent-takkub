@@ -8,7 +8,31 @@ from unittest.mock import MagicMock
 from agent_takkub.secret_redact import redact_secrets, redact_with_notice
 
 
+def test_scrub_transcripts_only_changes_requested_day_on_apply(tmp_path) -> None:
+    from agent_takkub.secret_redact import scrub_session_transcripts
+
+    day = "2026-12-12"
+    transcript = tmp_path / day / "project" / "backend.transcript.log"
+    transcript.parent.mkdir(parents=True)
+    original = b"DB_PASSWORD='fictional-value'\r\noutput\xff\r\n"
+    transcript.write_bytes(original)
+    unrelated = transcript.with_name("notes.md")
+    unrelated.write_bytes(original)
+
+    assert scrub_session_transcripts(tmp_path, day) == (1, 1)
+    assert transcript.read_bytes() == original
+    assert scrub_session_transcripts(tmp_path, day, apply=True) == (1, 1)
+    assert transcript.read_bytes() == b"DB_PASSWORD='<redacted:DB_PASSWORD>'\r\noutput\xff\r\n"
+    assert unrelated.read_bytes() == original
+    assert scrub_session_transcripts(tmp_path, day, apply=True) == (1, 0)
+
+
 class TestKeyValue:
+    def test_powershell_project_password_with_spaces_and_quotes(self) -> None:
+        out, names = redact_secrets("  7 │ $script:RootPassword = 'demo value with ''quotes'''\n")
+        assert out == "  7 │ $script:RootPassword = '<redacted:RootPassword>'\n"
+        assert names == ["RootPassword"]
+
     def test_env_line_value_replaced_key_kept(self) -> None:
         out, names = redact_secrets("PORT=8080\nGAMES_BFF_INTERNAL_SECRET=abcdef0123456789\n")
         assert "abcdef0123456789" not in out

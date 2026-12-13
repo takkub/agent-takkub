@@ -943,6 +943,19 @@ def _add_report(sub: Any, c: ModuleType) -> None:
     sr_check.set_defaults(func=c.cmd_report)
 
 
+def _add_secrets(sub: Any, c: ModuleType) -> None:
+    secrets = sub.add_parser("secrets", help="redact historical pane transcripts")
+    commands = secrets.add_subparsers(dest="secrets_cmd", required=True)
+    scrub = commands.add_parser(
+        "scrub", help="scan a day's transcripts for credential-shaped values"
+    )
+    scrub.add_argument("--date", required=True, help="session date (YYYY-MM-DD)")
+    scrub.add_argument(
+        "--apply", action="store_true", help="replace matching values with the cockpit stopped"
+    )
+    scrub.set_defaults(func=c.cmd_secrets_scrub)
+
+
 def _add_cleanup(sub: Any, c: ModuleType) -> None:
 
     # Removal cleanup (docs/plans/remove-openviking-2026-08-24/) — reclaim a
@@ -2352,6 +2365,7 @@ def build_parser(c: ModuleType) -> argparse.ArgumentParser:
     _add_design(sub, c)
     _add_report(sub, c)
     _add_cleanup(sub, c)
+    _add_secrets(sub, c)
     _add_harvest(sub, c)
     _add_list(sub, c)
     _add_messages(sub, c)

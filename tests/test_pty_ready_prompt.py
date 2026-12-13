@@ -408,6 +408,24 @@ class TestShowsPendingInput:
         )
         assert s_claude_busy.shows_busy_marker("claude") is True
 
+    def test_codex_working_above_composer_is_never_ready(self) -> None:
+        session = _feed_screen(
+            "• Working…",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "› Ask Codex to do anything",
+            "",
+            "  gpt-6-sol high · Fast off",
+        )
+        assert session.shows_busy_marker("codex")
+        assert not session.is_at_ready_prompt()
+        assert not session.is_at_ready_prompt_cached()
+
 
 def test_gemini_thinking_with_update_footer_is_not_ready() -> None:
     # The update footer must not flip a *thinking* gemini to ready -- the

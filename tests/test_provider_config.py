@@ -1164,3 +1164,12 @@ def test_a_login_wall_seen_on_screen_removes_the_provider_from_failover_1083(mon
     pc.mark_auth_failed("claude")
     assert pc.pick_recovery_provider("claude", auth_failed=True) == "cursor"
     assert pc.pick_recovery_provider("claude", auth_failed=False) == "claude"
+
+
+def test_recovery_has_no_candidate_when_only_providers_are_signed_out(monkeypatch):
+    from agent_takkub import provider_config as pc
+
+    monkeypatch.setattr(pc, "_provider_available", lambda p: p in {"claude", "gemini"})
+    monkeypatch.setattr(pc, "_known_logged_out", lambda p: p == "gemini")
+    pc.mark_auth_failed("claude")
+    assert pc.pick_recovery_provider("codex", auth_failed=True) is None

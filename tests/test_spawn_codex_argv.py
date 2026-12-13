@@ -127,6 +127,15 @@ def _spawn_codex_and_capture_argv(
     return pty_spawn_calls[0]["argv"]
 
 
+def test_codex_spawn_skips_foreign_model_pin(qapp, monkeypatch, tmp_path):
+    from agent_takkub import role_models
+
+    role_models.set_model("qa", "codex", "claude-sonnet-5-5", project=TEST_PROJECT)
+    argv = _spawn_codex_and_capture_argv(qapp, monkeypatch, tmp_path, "win32", role="qa")
+    assert "claude-sonnet-5-5" not in argv
+    assert "--model" not in argv
+
+
 def _assert_windows_codex_trust_and_policy(argv):
     config_values = [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "-c"]
     # #961: the pane cheatsheet (developer_instructions) is checked on its own.

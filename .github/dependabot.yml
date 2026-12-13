@@ -3,8 +3,8 @@ version: 2
 # PR volume sane for a solo maintainer. Security updates from GitHub's advisory
 # database are opened regardless of schedule.
 updates:
-  # Python cockpit deps (pyproject.toml).
-  - package-ecosystem: "pip"
+  # Python cockpit deps and their resolved versions (pyproject.toml + uv.lock).
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"

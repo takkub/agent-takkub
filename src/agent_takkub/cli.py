@@ -54,6 +54,7 @@ LEAD_ONLY_COMMANDS = frozenset(
         "goal",
         "worktree",
         "prune",
+        "secrets",
         "restart",
         "inbox",  # reads other panes' report bodies — see cli_server._LEAD_ONLY_CMDS (#231)
         "wait",  # blocks on other panes' delivery pipeline — same rationale as inbox (#242)
@@ -2900,6 +2901,40 @@ def cmd_report(args: argparse.Namespace) -> dict:
         return {"ok": False, "msg": f"unknown report action: {action!r}"}
     except reports_mod.ReportError as exc:
         return {"ok": False, "msg": str(exc)}
+
+
+def cmd_secrets_scrub(args: argparse.Namespace) -> dict:
+    from .secret_redact import scrub_session_transcripts
+
+    lock = None
+    try:
+        if args.apply:
+            import tempfile
+
+            from PyQt6.QtCore import QLockFile
+
+            from .pane_guard import _instance_lock_key
+
+            key = _instance_lock_key(config.DATA_HOME)
+            lock_path = Path(tempfile.gettempdir()) / f"agent-takkub-cockpit-{key}.lock"
+            lock = QLockFile(str(lock_path))
+            if not lock.tryLock():
+                return {
+                    "ok": False,
+                    "msg": "Stop this cockpit before applying transcript redaction.",
+                }
+        checked, changed = scrub_session_transcripts(
+            config.RUNTIME_DIR / "sessions", args.date, apply=args.apply
+        )
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "msg": str(exc)}
+    finally:
+        if lock is not None and lock.isLocked():
+            lock.unlock()
+    return {
+        "ok": True,
+        "msg": f"scanned {checked}; {'redacted' if args.apply else 'would redact'} {changed}",
+    }
 
 
 def cmd_cleanup(args: argparse.Namespace) -> dict:
@@ -5951,6 +5986,27 @@ def cmd_guard(_: argparse.Namespace) -> dict:
             pass
         tool_name = str(payload.get("tool_name") or "")
         from .pane_guard import normalise_role
+
+        if tool_name in {"Read", "Bash", "exec_command"} and isinstance(tool_input, dict):
+            from .config import load_projects
+            from .pane_guard import Verdict
+            from .secret_guard import reads_credentials
+
+            patterns: tuple[str, ...] = ()
+            try:
+                project = load_projects().get("projects", {}).get(_from_project(), {})
+                configured = project.get("secret_paths", ())
+                if isinstance(configured, (list, tuple)):
+                    patterns = tuple(p for p in configured if isinstance(p, str) and p)
+            except (AttributeError, OSError, ValueError):
+                pass
+            if reads_credentials(tool_name, tool_input, cwd, patterns):
+                verdict = Verdict(
+                    False, rule="secret_read", reason="Use a redacted view of the credentials file."
+                )
+                print(f"[takkub guard: {verdict.rule}] {verdict.reason}", file=sys.stderr)
+                _log_guard_denied(role, tool_name, verdict)
+                return {"ok": True, "msg": "", "exit_code": 2}
 
         # #633: Instance Guard (Protected DATA_HOME, cross-instance kill, app boot)
         # Requirement 5 & #633 Point 3: guard error fail-closed เฉพาะเมื่อเข้าข่ายหมวดนี้

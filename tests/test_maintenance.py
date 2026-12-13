@@ -379,6 +379,24 @@ class TestRunHelper:
         assert "ไม่พบคำสั่ง" in msg
 
 
+@pytest.mark.parametrize(("status", "conclusion"), [("completed", "failure"), ("queued", "")])
+def test_repo_shippability_checks_ci_workflow_only(monkeypatch, tmp_path, status, conclusion):
+    def run(argv, **kwargs):
+        if argv[:3] == ["gh", "run", "list"]:
+            assert argv[argv.index("--workflow") + 1] == "ci.yml"
+            return True, json.dumps([{"status": status, "conclusion": conclusion}])
+        if argv[1] == "rev-parse":
+            return True, "main"
+        if argv[1] == "rev-list":
+            return True, "0 0"
+        return True, ""
+
+    monkeypatch.setattr(maintenance, "_run", run)
+    check = maintenance.check_repo(tmp_path)
+    assert check.status == "attention"
+    assert check.details[-1].endswith(conclusion or status)
+
+
 class TestLocalIssueBacklog:
     """#297: a cockpit bug that fell back to the local store is invisible —
     the existing warning goes to stderr, which a GUI-hosted cockpit never

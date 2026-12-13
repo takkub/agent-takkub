@@ -146,6 +146,28 @@ class TestCheckRoutesAuthFailureToDegrade:
 
 
 class TestRecoverAuthFailedPaneDegradesImmediately:
+    def test_keeps_task_pending_when_no_provider_can_take_it(self, orch: Orchestrator) -> None:
+        qa = _pane(_auth_failed_session(), provider="gemini")
+        orch._panes_by_project["P"] = {"qa": qa}
+        key = _exit_key("P", "qa")
+        state = orch._ps(key)
+        state.last_assigned_task = "run tests"
+        state.task_id = "pending-task"
+        with (
+            patch("agent_takkub.provider_config.pick_recovery_provider", return_value=None),
+            patch.object(orch, "close", side_effect=lambda *_a, **_kw: orch._pane_state.pop(key)),
+            patch.object(orch, "spawn") as spawn,
+            patch.object(orch, "_warn_lead_spawn_failed") as warn,
+        ):
+            orch._recover_auth_failed_pane(
+                "qa", "P", qa, "run tests", provider="gemini", reason="not signed in"
+            )
+
+        spawn.assert_not_called()
+        warn.assert_called_once()
+        assert orch._ps(key).last_assigned_task == "run tests"
+        assert orch._ps(key).task_id == "pending-task"
+
     def test_first_call_degrades_with_no_prior_attempts(self, orch: Orchestrator) -> None:
         """Unlike the no-content watchdog (one plain retry before it
         degrades), an auth-failure recovery degrades on attempt zero — a
@@ -190,20 +212,20 @@ class TestRecoverAuthFailedPaneDegradesImmediately:
         orch._panes_by_project["P"] = {"lead": lead, "qa": qa}
         notices = []
         settled = []
+        target = "codex" if provider == "claude" else "claude"
 
         def spawn(*args, **kwargs):
             qa.session = _live_session()
             qa.session.is_at_ready_prompt.return_value = True
             qa.session.first_content_ts.return_value = 1.0
-            qa.model.provider_name = "claude"
+            qa.model.provider_name = target
             return True, "ok"
 
         def verify(*args, **kwargs):
             settled.append(kwargs["on_settled"])
 
         with (
-            # No other provider ready: a failed claude has nowhere else to go.
-            patch("agent_takkub.provider_config.pick_substitute_provider", return_value=None),
+            patch("agent_takkub.provider_config.pick_recovery_provider", return_value=target),
             patch.object(orch, "close"),
             patch.object(orch, "spawn", side_effect=spawn),
             patch.object(
@@ -225,7 +247,7 @@ class TestRecoverAuthFailedPaneDegradesImmediately:
         assert len(notices) == 1
         assert notices[0][1]["kind"] == "auth-failure-degrade"
         body = notices[0][0][1]
-        assert "qa login ไม่ผ่าน → ย้ายไป claude แล้ว งานส่งต่อให้แล้ว" in body
+        assert f"qa login ไม่ผ่าน → ย้ายไป {target} แล้ว งานส่งต่อให้แล้ว" in body
         assert "not signed in" in body
         assert orch._ps(_exit_key("P", "qa")).pending_auth_recovery is None
 

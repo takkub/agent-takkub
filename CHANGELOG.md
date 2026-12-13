@@ -2,6 +2,20 @@
 
 All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [SemVer](https://semver.org/).
 
+## [v2.3.2] - 2026-12-13
+
+### เพิ่ม
+
+- `takkub secrets scrub --date YYYY-MM-DD` ตรวจ transcript ย้อนหลังและบอกจำนวนไฟล์ที่พบค่าเข้าข่ายข้อมูลลับ ใช้ `--apply` เมื่อ cockpit หยุดเพื่อแทนค่าที่พบ (#1097)
+- Claude ปฏิเสธการอ่านไฟล์ลับผ่านเครื่องมืออ่านไฟล์และคำสั่ง shell ที่รองรับ รวมถึง path ที่ระบุใน `secret_paths` ของโปรเจกต์ ตัวปิดบังค่าใน transcript และบันทึกของ cockpit รองรับค่าแบบ PowerShell เพิ่มเติม (#1097)
+
+### แก้ไข
+
+- ตรวจ model ID กับ provider ที่ใช้จริงก่อนเปิด pane และให้ Codex ที่กำลังทำงานมีสถานะไม่พร้อมรับงานใหม่ แม้ช่องป้อนข้อความยังแสดงอยู่ (#1095, #1096)
+- เก็บงานเดิมไว้รอเมื่อหา provider พร้อมรับงานไม่ได้หลังการกู้คืน และแจ้ง Lead เมื่อส่งต่อไม่ได้ (#1083)
+- `takkub ma` อ่านสถานะจาก workflow `ci` โดยตรง คู่มือ Lead ระบุให้ตรวจ ลงมือแก้ และยืนยันผลในรอบเดียวกันเมื่อผู้ใช้สั่ง
+- แก้การแสดงชื่อ provider ที่ CodeQL แจ้ง เตรียม Dependabot ให้ติดตาม `uv.lock` และกำหนด `filelock>=4.3.2` สำหรับชุดพัฒนา
+
 ## [v2.3.1] - 2026-12-11
 
 popup แจ้งเตือนบอกชื่อโปรแกรมและโปรเจค · เพดานรอบ verify เต็มต่อ batch (#1094) · แก้ `codex_early_crash` ที่ไม่ถูกบันทึกใน 2.3.0 · #1083 บางส่วน

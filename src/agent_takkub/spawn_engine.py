@@ -4027,6 +4027,7 @@ class SpawnEngineMixin:
         model_argv: list[str] = []
         if spec.model_flag:
             from .core.routing import effective_model_for_v2
+            from .provider_config import assign_model_override_error
 
             # A per-role model wins over the provider-level default; empty
             # falls through to the provider default, then the CLI's own.
@@ -4043,10 +4044,12 @@ class SpawnEngineMixin:
             provider_model = _ps_initial.model_override or (
                 effective_model_for_v2(settings_role, spec.name, project=project_ns) or ""
             )
-            if (
-                provider_model
-                and spec.model_id_pattern
-                and not re.fullmatch(spec.model_id_pattern, provider_model)
+            if provider_model and (
+                assign_model_override_error(settings_role, provider_model, project_ns, spec.name)
+                or (
+                    spec.model_id_pattern
+                    and not re.fullmatch(spec.model_id_pattern, provider_model)
+                )
             ):
                 # #1056: an id this CLI cannot resolve (opencode needs
                 # `provider/model`) would be handed over as is and the pane

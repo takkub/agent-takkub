@@ -31,6 +31,7 @@ written.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 REDACTED_FMT = "<redacted:{name}>"
 
@@ -43,6 +44,15 @@ _KEY_VALUE_RE = re.compile(
     r"(?:SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|PRIVATE_KEY|_KEY|ACCESS_KEY|CLIENT_SECRET))"
     r"(?P<sep>[ \t]*[=:][ \t]*)"
     r"(?P<q>[\"']?)(?P<val>[^\s\"']{4,})(?P=q)"
+)
+
+# PowerShell assignments can contain spaces and escape a quote by doubling it.
+# Match the complete quoted value before applying the generic credential rules.
+_POWERSHELL_CREDENTIAL_RE = re.compile(
+    r"(?im)^(?P<lead>[^\S\r\n]*(?:\d+[ \t]+[│|][ \t]*)?\$(?:(?:env|script|global|local):)?)"
+    r"(?P<key>[A-Za-z_]\w*?(?:SECRET|PASSWORD|PASSWD|TOKEN|API_?KEY|PRIVATE_KEY|_KEY))"
+    r"(?P<sep>[ \t]*=[ \t]*)"
+    r"""(?P<value>'(?:''|[^'\r\n])*'|"(?:`[^\r\n]|[^"`\r\n])*")"""
 )
 
 # A credential written into a SENTENCE — "creds prod … Username: x  Password:
@@ -212,7 +222,17 @@ def redact_secrets(text: str, *, inline: bool = True) -> tuple[str, list[str]]:
         q = m.group("q")
         return f"{m.group('lead')}{key}{m.group('sep')}{q}{REDACTED_FMT.format(name=key)}{q}"
 
-    out = _KEY_VALUE_RE.sub(_kv, text)
+    def _powershell_kv(m: re.Match[str]) -> str:
+        value = m.group("value")
+        if not value[1:-1] or _is_placeholder(value[1:-1]):
+            return m.group(0)
+        key = m.group("key")
+        _remember(key)
+        q = value[0]
+        return f"{m.group('lead')}{key}{m.group('sep')}{q}{REDACTED_FMT.format(name=key)}{q}"
+
+    out = _POWERSHELL_CREDENTIAL_RE.sub(_powershell_kv, text)
+    out = _KEY_VALUE_RE.sub(_kv, out)
 
     def _inline(m: re.Match[str]) -> str:
         val = m.group("val")
@@ -245,3 +265,38 @@ def redact_with_notice(text: str, *, prefix: str = "⚠ ") -> str:
         return text
     shown = ", ".join(names[:6]) + (" …" if len(names) > 6 else "")
     return f"{out}\n{prefix}cockpit redacted {len(names)} secret value(s): {shown} (#441)"
+
+
+def scrub_session_transcripts(root: Path, day: str, *, apply: bool = False) -> tuple[int, int]:
+    """Count or replace credential-shaped values in a single day's transcripts."""
+    import os
+    import tempfile
+    from datetime import date
+
+    if date.fromisoformat(day).isoformat() != day:
+        raise ValueError("use YYYY-MM-DD for --date")
+    directory = root / day
+    if not directory.is_dir() or directory.resolve() != root.resolve() / day:
+        raise ValueError("session directory for this date does not exist in this cockpit")
+    directory = directory.resolve()
+    checked = changed = 0
+    for path in directory.rglob("*.transcript.log"):
+        if path.is_symlink() or not path.resolve().is_relative_to(directory) or not path.is_file():
+            continue
+        checked += 1
+        text = path.read_bytes().decode("utf-8", errors="surrogateescape")
+        scrubbed, names = redact_secrets(text)
+        if not names:
+            continue
+        changed += 1
+        if apply:
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+                temporary = stream.name
+                try:
+                    stream.write(scrubbed.encode("utf-8", errors="surrogateescape"))
+                    stream.close()
+                    os.replace(temporary, path)
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+    return checked, changed

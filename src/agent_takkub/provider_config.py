@@ -586,14 +586,18 @@ def _configured_unusable(provider: str) -> bool:
     return provider not in (CLAUDE, CODEX) and _seen_auth_failed(provider)
 
 
-def pick_recovery_provider(failed: str, *, auth_failed: bool) -> str:
-    """Where a broken pane respawns: claude when it can take the task, else
-    the next ready provider on the ring, else claude (fails visibly)."""
+def pick_recovery_provider(failed: str, *, auth_failed: bool) -> str | None:
+    """Choose a usable recovery provider, or keep the assignment pending."""
     failed = str(failed or "").strip().lower()
-    claude_failed_auth = auth_failed and failed == CLAUDE
-    if not claude_failed_auth and _provider_available(CLAUDE) and not _known_logged_out(CLAUDE):
+    retry_claude = failed == CLAUDE and not auth_failed
+    claude_auth_failed = (auth_failed and failed == CLAUDE) or _seen_auth_failed(CLAUDE)
+    if (
+        (retry_claude or not claude_auth_failed)
+        and _provider_available(CLAUDE)
+        and not _known_logged_out(CLAUDE)
+    ):
         return CLAUDE
-    return pick_substitute_provider({failed, CLAUDE}, after=failed) or CLAUDE
+    return pick_substitute_provider({failed, CLAUDE}, after=failed)
 
 
 def pick_substitute_provider(exclude: Iterable[str], after: str | None = None) -> str | None:

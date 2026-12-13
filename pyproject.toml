@@ -1,6 +1,6 @@
 [project]
 name = "agent-takkub"
-version = "2.3.1"
+version = "2.3.2"
 description = "Desktop cockpit for orchestrating Claude Code dev teammates on Windows"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -40,6 +40,7 @@ dev = [
     # Bump this and .pre-commit-config.yaml's rev together, deliberately.
     "ruff==0.17.4",
     "pre-commit>=3.7",
+    "filelock>=4.3.2", # Security floor for pre-commit's virtualenv dependency, including non-uv installs.
     "grimp>=3.14,<4",      # dep-graph generation for tools/gen_import_graph.py; major bump can change graph semantics — bump deliberately
     "import-linter>=2.9", # architecture contracts (lint-imports)
     "build>=1.0",         # wheel builder used by the installed-mode gate tests

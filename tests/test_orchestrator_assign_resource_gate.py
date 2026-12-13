@@ -171,9 +171,11 @@ class TestAdmissionRereadsEditedFile:
         # #585: budget block is prepended before dispatch — compare the body.
         # An e2e task for qa also gets the real-user test rule appended, once.
         from agent_takkub import real_user_test
+        from agent_takkub.verify_ladder import add_report_format
 
         body = extract_task_body(captured["task"])
-        assert body == f"run e2e suite unedited\n\n{real_user_test.BLOCK}"
+        expected = add_report_format("run e2e suite unedited", "qa#2")
+        assert body == f"{expected}\n\n{real_user_test.BLOCK}"
 
 
 class TestCancelQueuedResourceTask:

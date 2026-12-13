@@ -76,6 +76,30 @@ def _payload(command: str, cwd: str | None = None) -> dict:
     return payload
 
 
+@pytest.mark.parametrize(
+    ("tool", "inputs"),
+    [
+        ("Read", {"file_path": "private/custom.config"}),
+        ("Bash", {"command": 'Get-Content "deploy/targets/site4/deploy.config.ps1"'}),
+        ("Bash", {"command": "head .env.prod"}),
+        ("Bash", {"command": "docker compose config"}),
+    ],
+)
+def test_secret_read_guard(monkeypatch, tool, inputs) -> None:
+    monkeypatch.setattr(
+        cli.config,
+        "load_projects",
+        lambda: {"projects": {"demo": {"secret_paths": ["private/*.config"]}}},
+    )
+    _run(
+        monkeypatch,
+        {"tool_name": tool, "tool_input": inputs},
+        TAKKUB_ROLE="devops",
+        TAKKUB_PROJECT="demo",
+    )
+    assert cli.cmd_guard(None).get("exit_code") == 2
+
+
 class TestDeny:
     def test_blocks_npx_playwright_for_backend(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture

@@ -1,6 +1,6 @@
 {
   "generated_by": "grimp 3.14",
-  "module_count": 395,
+  "module_count": 396,
   "modules": [
     {
       "module": "agent_takkub",
@@ -675,6 +675,8 @@
         "agent_takkub.resource_lock",
         "agent_takkub.role_messages",
         "agent_takkub.routing_planner",
+        "agent_takkub.secret_guard",
+        "agent_takkub.secret_redact",
         "agent_takkub.services",
         "agent_takkub.shard_fanout",
         "agent_takkub.shared_dev_tools",
@@ -695,7 +697,7 @@
         "agent_takkub.__main__"
       ],
       "fan_in": 1,
-      "fan_out": 69
+      "fan_out": 71
     },
     {
       "module": "agent_takkub.cli_parser",
@@ -4949,9 +4951,19 @@
       "fan_out": 1
     },
     {
+      "module": "agent_takkub.secret_guard",
+      "imports": [],
+      "imported_by": [
+        "agent_takkub.cli"
+      ],
+      "fan_in": 1,
+      "fan_out": 0
+    },
+    {
       "module": "agent_takkub.secret_redact",
       "imports": [],
       "imported_by": [
+        "agent_takkub.cli",
         "agent_takkub.orchestrator",
         "agent_takkub.orchestrator_text",
         "agent_takkub.pty_session",
@@ -4961,7 +4973,7 @@
         "agent_takkub.skill_learning.reflector",
         "agent_takkub.spawn_engine"
       ],
-      "fan_in": 8,
+      "fan_in": 9,
       "fan_out": 0
     },
     {

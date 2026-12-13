@@ -4111,7 +4111,12 @@ class LeadInboxMixin:
                 ps.last_assigned_scope = snap_scope
                 ps.subagent_fanout = snap_fanout
                 restore_task_provenance(ps, snap_provenance)
-            ok, msg = self.spawn(role_name, cwd=cwd, project=project_ns, _from_auto_respawn=True)
+            if degrade and ps.provider_override is None:
+                ok, msg = False, "ไม่มี provider พร้อมรับงานเดิม · งานยังค้างอยู่ใน task/backlog เดิม"
+            else:
+                ok, msg = self.spawn(
+                    role_name, cwd=cwd, project=project_ns, _from_auto_respawn=True
+                )
             _log_event(
                 f"{kind}_pane_respawned",
                 role=role_name,

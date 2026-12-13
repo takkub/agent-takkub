@@ -1161,24 +1161,24 @@ def check_repo(repo_dir: Path) -> Check:
             "list",
             "--branch",
             branch,
+            "--workflow",
+            "ci.yml",
             "--limit",
             "1",
             "--json",
-            "conclusion,status,workflowName",
+            "conclusion,status",
         ],
         cwd=repo_dir,
     )
-    if ok:
-        try:
-            rows = json.loads(ci or "[]")
-        except json.JSONDecodeError:
-            rows = []
-        if rows:
-            row = rows[0]
-            conclusion = str(row.get("conclusion") or row.get("status") or "?")
-            details.append(f"CI ล่าสุดของ {branch}: {conclusion}")
-            if conclusion.lower() not in {"success", "completed"}:
-                problems += 1
+    try:
+        rows = json.loads(ci or "[]") if ok else []
+    except json.JSONDecodeError:
+        rows = []
+    row = rows[0] if rows else {}
+    conclusion = str(row.get("conclusion") or row.get("status") or "unknown")
+    details.append(f"CI ล่าสุดของ {branch}: {conclusion}")
+    if row.get("conclusion") != "success":
+        problems += 1
 
     return Check(
         "repo",

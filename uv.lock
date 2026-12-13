@@ -4,7 +4,7 @@ requires-python = ">=3.11"
 
 [[package]]
 name = "agent-takkub"
-version = "2.3.1"
+version = "2.3.2"
 source = { editable = "." }
 dependencies = [
     { name = "markdown" },
@@ -22,6 +22,7 @@ dependencies = [
 [package.optional-dependencies]
 dev = [
     { name = "build" },
+    { name = "filelock" },
     { name = "grimp" },
     { name = "import-linter" },
     { name = "pre-commit" },
@@ -34,6 +35,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.0" },
+    { name = "filelock", marker = "extra == 'dev'", specifier = ">=4.3.2" },
     { name = "grimp", marker = "extra == 'dev'", specifier = ">=3.14,<4" },
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.9" },
     { name = "markdown", specifier = ">=3" },

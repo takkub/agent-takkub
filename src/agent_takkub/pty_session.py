@@ -1039,6 +1039,20 @@ def _busy_marker_region(lines: list[str]) -> str:
     return "\n".join(lines[start:end]).lower()
 
 
+_CODEX_WORKING_LINE_RE = re.compile(r"(?m)^\s*•[ \t]+working(?:[ \t]*\(|…|\.{3}|[ \t]*$)")
+
+
+def _classify_ready_screen(lines: list[str]) -> bool:
+    region = _ready_region(lines)
+    if not _classify_ready(region):
+        return False
+    # The Codex composer remains visible during turns. Its working status
+    # can be above the short footer window used for idle markers.
+    return "ask codex" not in region or not _CODEX_WORKING_LINE_RE.search(
+        _busy_marker_region(lines)
+    )
+
+
 # Provider BOOT chrome: the CLI has not finished starting up, so there is no
 # composer on screen yet to receive anything.
 _BOOT_PHASE_MARKERS: tuple[str, ...] = (
@@ -2755,7 +2769,7 @@ class PtySession(QObject):
                 # of the Qt main thread (#106: agent_pane._sync_idle_flag was
                 # calling is_at_ready_prompt() on every outputUpdated, taking
                 # this SAME lock and contending with this exact feed()).
-                self._cached_ready = _classify_ready(_ready_region(lines))
+                self._cached_ready = _classify_ready_screen(lines)
                 # Structural quiescence signal (#248/#247): stamp
                 # _last_output_ts only when the rendered screen actually
                 # changed — reuses `lines` above instead of re-joining the
@@ -3329,7 +3343,7 @@ class PtySession(QObject):
         # Scoped to the bottom footer/status region (_ready_region) so a marker
         # string quoted in the conversation body can't poison the verdict — the
         # #70 false-busy stall / #20 fragility root fix.
-        return _classify_ready(_ready_region(self.display_lines()))
+        return _classify_ready_screen(self.display_lines())
 
     def ready_diagnostics(self) -> dict[str, object]:
         """(#588) Full structural snapshot behind the ready/not-ready verdict
@@ -3530,6 +3544,8 @@ class PtySession(QObject):
         region = _busy_marker_region(self.display_lines())
         if (provider or "").casefold() == "claude":
             return _has_busy_spinner_line(region)
+        if (provider or "").casefold() == "codex" and _CODEX_WORKING_LINE_RE.search(region):
+            return True
         markers = busy_markers_for(provider)
         if not markers:
             return False
