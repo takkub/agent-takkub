@@ -28,6 +28,19 @@ def test_scrub_transcripts_only_changes_requested_day_on_apply(tmp_path) -> None
 
 
 class TestKeyValue:
+    def test_quoted_env_credentials_with_spaces(self) -> None:
+        text = (
+            r'export APP_PASSWORD="synthetic phrase \"with spaces\""'
+            "\n"
+            "OTHER_PASSWORD='another synthetic secret'\n"
+        )
+        cleaned, names = redact_secrets(text)
+        assert names == ["APP_PASSWORD", "OTHER_PASSWORD"]
+        assert cleaned == (
+            'export APP_PASSWORD="<redacted:APP_PASSWORD>"\n'
+            "OTHER_PASSWORD='<redacted:OTHER_PASSWORD>'\n"
+        )
+
     def test_powershell_project_password_with_spaces_and_quotes(self) -> None:
         out, names = redact_secrets("  7 │ $script:RootPassword = 'demo value with ''quotes'''\n")
         assert out == "  7 │ $script:RootPassword = '<redacted:RootPassword>'\n"

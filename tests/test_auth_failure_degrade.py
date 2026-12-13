@@ -182,6 +182,9 @@ class TestRecoverAuthFailedPaneDegradesImmediately:
         assert orch._ps(key).no_content_recover_attempts == 0
 
         with (
+            patch(
+                "agent_takkub.provider_config.pick_recovery_provider", return_value="claude"
+            ) as pick,
             patch.object(
                 orch,
                 "close",
@@ -196,6 +199,7 @@ class TestRecoverAuthFailedPaneDegradesImmediately:
             )
 
         mock_close.assert_called_once()
+        pick.assert_called_once_with("gemini-agy", auth_failed=True)
         mock_spawn.assert_called_once()
         ps_after = orch._pane_state[key]
         assert ps_after.provider_override == "claude"

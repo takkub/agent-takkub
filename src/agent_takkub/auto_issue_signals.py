@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import threading
 from collections import Counter
@@ -255,6 +256,31 @@ def _stall_frames(rec: dict) -> list[str]:
     ]
 
 
+_WORKER_FRAME = re.compile(r"^agent_takkub/([\w/]+\.py:[\w<>]+:\d+)$")
+
+
+def _stall_worker_frames(rec: dict) -> list[str]:
+    """Return bounded source locations without worker names or payloads."""
+    threads = rec.get("busy_threads")
+    if not isinstance(threads, list):
+        return []
+    frames: list[str] = []
+    for thread in threads:
+        if not isinstance(thread, str):
+            continue
+        _, sep, chain = thread.partition(": ")
+        if not sep:
+            continue
+        for frame in chain.split(" < "):
+            match = _WORKER_FRAME.fullmatch(frame)
+            if match:
+                frames.append(match[1])
+                break
+        if len(frames) == 3:
+            break
+    return list(dict.fromkeys(frames))
+
+
 def _parse_ts(value: object) -> datetime | None:
     try:
         return datetime.fromisoformat(str(value))
@@ -350,6 +376,10 @@ def scan_for_signals(
                             if name == "main_thread_stall"
                             else ""
                         )
+                        if name == "main_thread_stall":
+                            worker_frames = _stall_worker_frames(rec)
+                            if worker_frames:
+                                where += " | worker snapshots: " + ", ".join(worker_frames)
                         samples[rule.key].append(
                             f"{stamp:%m-%d %H:%M} {name} {rec.get('role', '')}"
                             + (f" [{reason}]" if reason else "")

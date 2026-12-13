@@ -52,6 +52,36 @@ def _make_alive_pane() -> MagicMock:
 
 
 class TestAutoRespawnReplay:
+    @pytest.mark.parametrize("deferred", [False, True])
+    @pytest.mark.parametrize("delivered", [False, True])
+    def test_queued_task_replays_on_resume_only_if_undelivered(
+        self, orch: Orchestrator, deferred: bool, delivered: bool
+    ) -> None:
+        state = orch._ps(_exit_key(TEST_PROJECT, "backend"))
+        state.last_assigned_task = SAMPLE_TASK
+        state.queued_assign_ts = 1.0
+        state.task_delivered = delivered
+        state.last_spawn_resumed = True
+        pane = MagicMock(session=None, state="exited")
+        orch._panes_by_project.setdefault(TEST_PROJECT, {})["backend"] = pane
+
+        with (
+            patch.object(orch, "spawn", return_value=(True, "spawned")),
+            patch.object(orch, "_send_when_ready") as send,
+            patch("agent_takkub.spawn_engine._spawn_pending_for", return_value=deferred),
+        ):
+            orch._auto_respawn("backend", "/some/cwd", TEST_PROJECT)
+            if deferred:
+                send.assert_not_called()
+                orch._fire_parked_respawn_replay(
+                    TEST_PROJECT, "backend", resumed=True, from_auto_respawn=True
+                )
+
+        if delivered:
+            send.assert_not_called()
+        else:
+            send.assert_called_once_with("backend", SAMPLE_TASK, project=TEST_PROJECT)
+
     def test_task_replayed_after_crash(self, orch: Orchestrator) -> None:
         """assign() caches task; _auto_respawn() replays it on fresh spawn."""
         ekey = _exit_key(TEST_PROJECT, "backend")

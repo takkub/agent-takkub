@@ -595,6 +595,30 @@ class TestRespawnCapWarnsLead:
 
         assert (orch._pane_state.get(key) or PaneState()).last_assigned_task is None
 
+    def test_cap_retains_undelivered_queued_task(self, orch: Orchestrator) -> None:
+        key = _exit_key(TEST_PROJECT, "devops")
+        state = orch._ps(key)
+        state.auto_respawn_attempts = AUTO_RESPAWN_MAX
+        state.last_assigned_task = SAMPLE_TASK
+        state.queued_assign_ts = 1.0
+        pane = MagicMock(session=None, state="exited")
+        orch._panes_by_project.setdefault(TEST_PROJECT, {})["devops"] = pane
+
+        with (
+            patch("agent_takkub.orchestrator.QTimer"),
+            patch.object(orch, "close", wraps=orch.close) as close,
+        ):
+            orch._on_session_exit("devops", "/proj", TEST_PROJECT)
+
+        close.assert_called_once_with(
+            "devops",
+            project=TEST_PROJECT,
+            suppress_pipeline=True,
+            suppress_auto_chain=True,
+            keep_queue=True,
+        )
+        assert orch._pane_state[key].last_assigned_task == SAMPLE_TASK
+
 
 # ─────────────────────────────────────────────────────────────
 # Bug 4: AUTO_RESPAWN_MAX counter resets on manual spawn

@@ -300,13 +300,14 @@ def test_auth_handoff_uses_real_close_and_delivery_in_same_worktree(
     marker.write_text("preserve work", encoding="utf-8")
     spawned = []
     deliveries = []
+    fallback = "codex" if provider == "claude" else "claude"
 
     def spawn(role, **kwargs):
         spawned.append(kwargs)
         replacement = MagicMock()
         replacement._session_cwd = kwargs["cwd"]
         replacement._session_generation = 2
-        replacement.model.provider_name = "claude"
+        replacement.model.provider_name = fallback
         replacement.session.is_alive = True
         replacement.session.is_at_ready_prompt.return_value = True
         replacement.session.is_at_trust_prompt.return_value = False
@@ -325,6 +326,7 @@ def test_auth_handoff_uses_real_close_and_delivery_in_same_worktree(
         deliveries.extend(session.write.call_args_list)
 
     with (
+        patch("agent_takkub.provider_config.pick_recovery_provider", return_value=fallback),
         patch.object(orch_mod.QTimer, "singleShot", side_effect=lambda ms, fn: fn()),
         patch.object(orch_mod, "_delayed_enter_verified", side_effect=verify),
         patch.object(orch, "spawn", side_effect=spawn),

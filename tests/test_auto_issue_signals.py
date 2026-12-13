@@ -65,6 +65,21 @@ class TestThresholds:
         hits = sig.scan_for_signals(log, now=now)
         assert [h.rule.key for h in hits] == ["main_thread_stall_long"]
 
+    def test_long_stall_includes_worker_locations_without_thread_names(
+        self, tmp_path: Path
+    ) -> None:
+        now = datetime(2026, 12, 13, 19, 2)
+        rec = _stalls(now, 1, 12311)[0] | {
+            "stack": ["agent_takkub/app.py:main:1576"],
+            "busy_threads": [
+                "private thread label: pathlib.py:stat:19 < agent_takkub/cached_read.py:read:42"
+            ],
+        }
+        [hit] = sig.scan_for_signals(_log(tmp_path / "events.log", [rec]), now=now)
+        _, body = sig.build_issue(hit)
+        assert "worker snapshots: cached_read.py:read:42" in body
+        assert "private thread label" not in body
+
     def test_long_whole_process_pause_does_not_fire(self, tmp_path: Path) -> None:
         """A pause the watchdog slept through too is the machine, not us."""
         now = datetime(2026, 8, 18, 12, 0, 0)

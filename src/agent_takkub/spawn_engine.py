@@ -5665,7 +5665,8 @@ class SpawnEngineMixin:
                 self._warn_lead_respawn_capped(role_name, project)
             _had_ac_cap = ps.auto_chain
             ps.auto_chain = False
-            ps.last_assigned_task = None
+            if not (ps.queued_assign_ts and not ps.task_delivered):
+                ps.last_assigned_task = None
             # A capped pane never sends done; if it was the last auto-chain
             # blocker, release the chain so completed siblings still get verified
             # instead of the verify hop deadlocking forever (bug-1 orch).
@@ -5728,6 +5729,11 @@ class SpawnEngineMixin:
         if ok:
             _ps_ar = self._pane_state.get(_exit_key(project, role_name))
             cached_task = _ps_ar.last_assigned_task if _ps_ar is not None else None
+            # A restored conversation may predate the queued handoff. If the
+            # previous pane died before receiving it, replay is still needed.
+            queued_undelivered = bool(
+                _ps_ar is not None and _ps_ar.queued_assign_ts and not _ps_ar.task_delivered
+            )
             if cached_task and _spawn_pending_for(self, project, role_name):
                 # spawn() only deferred/queued this respawn (gate blocked /
                 # arbiter busy): no session exists yet and last_spawn_resumed
@@ -5735,7 +5741,7 @@ class SpawnEngineMixin:
                 # attach site — deciding here would paste the full task on top
                 # of the conversation the eventual --resume brings back with it.
                 _ps_ar.respawn_replay_task = cached_task
-                _ps_ar.respawn_replay_nudge = None
+                _ps_ar.respawn_replay_nudge = cached_task if queued_undelivered else None
                 _log_event(
                     "auto_respawn_replay_parked",
                     role=role_name,
@@ -5748,7 +5754,7 @@ class SpawnEngineMixin:
             # non-idempotent steps (file creates, migrations, etc.).
             # Fix 1: read structured flag set by spawn() instead of parsing msg.
             spawn_resumed = _ps_ar.last_spawn_resumed if _ps_ar is not None else False
-            if cached_task and not spawn_resumed:
+            if cached_task and (not spawn_resumed or queued_undelivered):
                 _log_event(
                     "auto_respawn_replay",
                     role=role_name,
@@ -5756,6 +5762,8 @@ class SpawnEngineMixin:
                     task_preview=cached_task[:120],
                 )
                 self._send_when_ready(role_name, cached_task, project=project)
+        else:
+            self._warn_lead_spawn_failed(role_name, project, msg)
 
     # ──────────────────────────────────────────────────────────────
     def _auto_trust(self, role_name: str, project: str | None = None, max_ms: int = 30_000) -> None:

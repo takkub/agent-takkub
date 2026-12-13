@@ -43,7 +43,7 @@ _KEY_VALUE_RE = re.compile(
     r"(?P<key>[A-Za-z_][A-Za-z0-9_]*?"
     r"(?:SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|PRIVATE_KEY|_KEY|ACCESS_KEY|CLIENT_SECRET))"
     r"(?P<sep>[ \t]*[=:][ \t]*)"
-    r"(?P<q>[\"']?)(?P<val>[^\s\"']{4,})(?P=q)"
+    r"""(?P<val>"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*'|[^\s"']{4,})"""
 )
 
 # PowerShell assignments can contain spaces and escape a quote by doubling it.
@@ -215,11 +215,13 @@ def redact_secrets(text: str, *, inline: bool = True) -> tuple[str, list[str]]:
 
     def _kv(m: re.Match[str]) -> str:
         val = m.group("val")
-        if _is_placeholder(val):
+        q = val[0] if val.startswith(("'", '"')) else ""
+        if q:
+            val = val[1:-1]
+        if not val or _is_placeholder(val):
             return m.group(0)
         key = m.group("key")
         _remember(key)
-        q = m.group("q")
         return f"{m.group('lead')}{key}{m.group('sep')}{q}{REDACTED_FMT.format(name=key)}{q}"
 
     def _powershell_kv(m: re.Match[str]) -> str:
