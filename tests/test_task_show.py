@@ -294,6 +294,7 @@ def test_auth_handoff_uses_real_close_and_delivery_in_same_worktree(
     orch._panes_by_project[TEST_PROJECT] = {"backend": pane, "lead": lead}
     ps = orch._ps(_exit_key(TEST_PROJECT, "backend"))
     ps.last_assigned_task = "continue original task"
+    ps.queued_assign_ts = 123.0
     info = WorktreeInfo(str(tmp_path), "wt/backend-test", "base", str(tmp_path))
     ps.worktree = info
     marker = tmp_path / "existing-work.txt"
@@ -343,6 +344,7 @@ def test_auth_handoff_uses_real_close_and_delivery_in_same_worktree(
         )
     assert spawned[0]["cwd"] == info.path
     assert orch._ps(_exit_key(TEST_PROJECT, "backend")).worktree is info
+    assert orch._ps(_exit_key(TEST_PROJECT, "backend")).queued_assign_ts == 123.0
     assert marker.read_text(encoding="utf-8") == "preserve work"
     assert any("continue original task" in str(c) for c in deliveries)
     assert [c.kwargs.get("kind") for c in notify.call_args_list] == ["auth-failure-degrade"]

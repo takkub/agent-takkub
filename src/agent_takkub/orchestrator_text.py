@@ -2042,6 +2042,7 @@ TASK_PROVENANCE_FIELDS: tuple[str, ...] = (
     "last_assigned_scope",
     "backlog_id",
     "assign_ts",
+    "queued_assign_ts",
     "budget_task_text",
     "task_spec_confirmation_digest",
     "auto_chain",

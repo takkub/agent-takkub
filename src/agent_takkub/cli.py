@@ -5581,7 +5581,7 @@ def _read_hook_stdin() -> dict:
     if not raw:
         return {}
     try:
-        data = json.loads(raw)
+        data = json.loads(raw.removeprefix("\ufeff"))
     except json.JSONDecodeError:
         return {}
     return data if isinstance(data, dict) else {}
@@ -5911,6 +5911,49 @@ def _notify_lead_of_guard_block(role: str, verdict: object) -> None:
         pass
 
 
+def cmd_secret_guard(args: argparse.Namespace) -> dict:
+    from .secret_guard import DENIAL_REASON, project_secret_paths, reads_credentials
+
+    payload = _read_hook_stdin()
+    provider = args.provider
+    inputs = payload.get("tool_input")
+    tool = payload.get("tool_name")
+    if provider == "gemini":
+        call = payload.get("toolCall")
+        if isinstance(call, dict):
+            tool = call.get("name")
+            inputs = call.get("args")
+    cwd = payload.get("cwd")
+    if isinstance(inputs, dict):
+        tool_cwd = inputs.get("workdir") or inputs.get("working_directory")
+        if isinstance(tool_cwd, str) and tool_cwd:
+            cwd = tool_cwd
+    denied = (
+        bool(_from_role())
+        and isinstance(tool, str)
+        and isinstance(inputs, dict)
+        and reads_credentials(
+            tool,
+            inputs,
+            cwd if isinstance(cwd, str) else None,
+            project_secret_paths(_from_project()),
+        )
+    )
+    decision = "deny" if denied else "allow"
+    if provider == "gemini":
+        print(json.dumps({"decision": decision, **({"reason": DENIAL_REASON} if denied else {})}))
+    elif provider == "cursor":
+        print(
+            json.dumps(
+                {"permission": decision, **({"agent_message": DENIAL_REASON} if denied else {})}
+            )
+        )
+    elif denied:
+        print(DENIAL_REASON, file=sys.stderr)
+        return {"ok": True, "exit_code": 2}
+    return {"ok": True}
+
+
 def cmd_guard(_: argparse.Namespace) -> dict:
     """Internal command wired as the `PreToolUse`/`Bash` hook for every
     cockpit-spawned claude pane (see hook_wiring.py). Blocks a teammate pane
@@ -5988,22 +6031,11 @@ def cmd_guard(_: argparse.Namespace) -> dict:
         from .pane_guard import normalise_role
 
         if tool_name in {"Read", "Bash", "exec_command"} and isinstance(tool_input, dict):
-            from .config import load_projects
             from .pane_guard import Verdict
-            from .secret_guard import reads_credentials
+            from .secret_guard import DENIAL_REASON, project_secret_paths, reads_credentials
 
-            patterns: tuple[str, ...] = ()
-            try:
-                project = load_projects().get("projects", {}).get(_from_project(), {})
-                configured = project.get("secret_paths", ())
-                if isinstance(configured, (list, tuple)):
-                    patterns = tuple(p for p in configured if isinstance(p, str) and p)
-            except (AttributeError, OSError, ValueError):
-                pass
-            if reads_credentials(tool_name, tool_input, cwd, patterns):
-                verdict = Verdict(
-                    False, rule="secret_read", reason="Use a redacted view of the credentials file."
-                )
+            if reads_credentials(tool_name, tool_input, cwd, project_secret_paths(_from_project())):
+                verdict = Verdict(False, rule="secret_read", reason=DENIAL_REASON)
                 print(f"[takkub guard: {verdict.rule}] {verdict.reason}", file=sys.stderr)
                 _log_guard_denied(role, tool_name, verdict)
                 return {"ok": True, "msg": "", "exit_code": 2}
@@ -6650,6 +6682,7 @@ def main(argv: list[str] | None = None) -> int:
         "team",
         "task",
         "_guard",
+        "_secret-guard",
         "_context-guard",
         "_hook",
         "_activity",

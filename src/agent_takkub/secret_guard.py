@@ -17,6 +17,19 @@ _ENV_DUMP = re.compile(
     re.IGNORECASE,
 )
 _TOKEN = re.compile(r""""([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"'<>;&|]+)""")
+DENIAL_REASON = "Use a redacted view of the credentials file."
+
+
+def project_secret_paths(project: str | None) -> tuple[str, ...]:
+    from .config import load_projects
+
+    try:
+        configured = load_projects().get("projects", {}).get(project, {}).get("secret_paths", ())
+    except (AttributeError, OSError, ValueError):
+        return ()
+    if not isinstance(configured, (list, tuple)):
+        return ()
+    return tuple(path for path in configured if isinstance(path, str) and path)
 
 
 def _protected(path: str, cwd: str | None, patterns: tuple[str, ...]) -> bool:
@@ -46,12 +59,17 @@ def _protected(path: str, cwd: str | None, patterns: tuple[str, ...]) -> bool:
 
 
 def reads_credentials(tool: str, inputs: dict, cwd: str | None, patterns: tuple[str, ...]) -> bool:
-    if tool == "Read":
-        path = inputs.get("file_path")
+    if tool in {"Read", "read_file", "read"} or tool.startswith("mcp__filesystem__read_"):
+        path = (
+            inputs.get("file_path")
+            or inputs.get("filePath")
+            or inputs.get("path")
+            or inputs.get("Path")
+        )
         return isinstance(path, str) and bool(path) and _protected(path, cwd, patterns)
-    if tool not in {"Bash", "exec_command"}:
+    if tool not in {"Bash", "Shell", "shell", "bash", "run_command", "exec_command"}:
         return False
-    command = inputs.get("command", "")
+    command = inputs.get("command") or inputs.get("CommandLine")
     if not isinstance(command, str):
         return False
     if _ENV_DUMP.search(command):

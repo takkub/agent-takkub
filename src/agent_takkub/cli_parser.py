@@ -1239,6 +1239,9 @@ def _add_guard(sub: Any, c: ModuleType) -> None:
     # whole disk. Hidden from --help; fires on every Bash call.
     sgd = sub.add_parser("_guard", help=argparse.SUPPRESS)
     sgd.set_defaults(func=c.cmd_guard)
+    secret = sub.add_parser("_secret-guard", help=argparse.SUPPRESS)
+    secret.add_argument("provider", choices=("codex", "gemini", "cursor", "opencode"))
+    secret.set_defaults(func=c.cmd_secret_guard)
 
 
 def _add_activity(sub: Any, c: ModuleType) -> None:

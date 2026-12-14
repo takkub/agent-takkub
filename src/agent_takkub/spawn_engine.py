@@ -3876,6 +3876,13 @@ class SpawnEngineMixin:
         else:
             env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
         env["TAKKUB_CLI_BIN_DIR"] = bin_dir  # #642
+        try:
+            from .provider_secret_hooks import register_secret_hooks
+
+            register_secret_hooks(spec.name, env, provider_bin)
+        except (AttributeError, OSError, ValueError):
+            _log.exception("could not register the credential guard for %s", spec.name)
+            _log_event("provider_secret_guard_unavailable", project=project_ns, provider=spec.name)
         # Lead gets the Lead capability token (authorises Lead-only
         # takkub CLI commands) instead of a per-pane teammate token —
         # mirrors the claude branch below (#101).

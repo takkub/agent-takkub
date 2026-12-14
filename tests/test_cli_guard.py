@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+from argparse import Namespace
 
 import pytest
 
@@ -98,6 +99,61 @@ def test_secret_read_guard(monkeypatch, tool, inputs) -> None:
         TAKKUB_PROJECT="demo",
     )
     assert cli.cmd_guard(None).get("exit_code") == 2
+
+
+@pytest.mark.parametrize(
+    ("provider", "payload", "decision_key"),
+    [
+        ("codex", {"tool_name": "Bash", "tool_input": {"command": "head .env.prod"}}, ""),
+        ("cursor", {"tool_name": "Read", "tool_input": {"path": "private/config"}}, "permission"),
+        ("opencode", {"tool_name": "bash", "tool_input": {"command": "docker compose config"}}, ""),
+        (
+            "gemini",
+            {
+                "toolCall": {
+                    "name": "read_file",
+                    "args": {"Path": "deploy/targets/a/deploy.config.ps1"},
+                }
+            },
+            "decision",
+        ),
+    ],
+)
+def test_native_credential_guard(monkeypatch, capsys, provider, payload, decision_key) -> None:
+    monkeypatch.setattr(
+        cli.config, "load_projects", lambda: {"projects": {"demo": {"secret_paths": ["private/*"]}}}
+    )
+    _run(monkeypatch, "\ufeff" + json.dumps(payload), TAKKUB_ROLE="qa", TAKKUB_PROJECT="demo")
+    exit_code = cli.main(["_secret-guard", provider])
+    out = capsys.readouterr()
+    if decision_key:
+        assert exit_code == 0
+        assert json.loads(out.out)[decision_key] == "deny"
+    else:
+        assert exit_code == 2
+    _run(monkeypatch, payload)
+    assert cli.cmd_secret_guard(Namespace(provider=provider)).get("exit_code", 0) == 0
+    if decision_key:
+        assert json.loads(capsys.readouterr().out)[decision_key] == "allow"
+
+
+def test_native_credential_guard_preserves_user_hooks(monkeypatch, tmp_path) -> None:
+    from agent_takkub import provider_secret_hooks
+
+    path = tmp_path / ".cursor" / "hooks.json"
+    monkeypatch.setattr(provider_secret_hooks, "_provider_hook_path", lambda *_: path)
+    path.parent.mkdir()
+    user_hook = {"command": "./user-hook"}
+    path.write_text(
+        json.dumps({"version": 1, "hooks": {"preToolUse": [user_hook]}}), encoding="utf-8"
+    )
+    for _ in range(2):
+        provider_secret_hooks.register_secret_hooks("cursor", {}, "unused")
+    registered = json.loads(path.read_text(encoding="utf-8"))["hooks"]["preToolUse"]
+    assert registered == [
+        user_hook,
+        {"matcher": "^(Read|Shell)$", "command": "takkub _secret-guard cursor"},
+    ]
 
 
 class TestDeny:
