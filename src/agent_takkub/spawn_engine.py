@@ -3881,6 +3881,10 @@ class SpawnEngineMixin:
             from .provider_secret_hooks import register_secret_hooks
 
             secret_hook_argv = register_secret_hooks(spec.name, env, provider_bin) or ()
+            if secret_hook_argv and sys.platform == "win32":
+                # cmd.exe can otherwise resolve the approved guard's bare
+                # command in the project cwd before the cockpit bin on PATH.
+                env["NoDefaultCurrentDirectoryInExePath"] = "1"
         except (AttributeError, OSError, ValueError):
             _log.exception("could not register the credential guard for %s", spec.name)
             _log_event("provider_secret_guard_unavailable", project=project_ns, provider=spec.name)

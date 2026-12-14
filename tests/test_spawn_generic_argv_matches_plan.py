@@ -113,6 +113,7 @@ def _spawn_codex_and_capture_argv(qapp, monkeypatch, tmp_path) -> tuple[list[str
 
     assert ok is True, msg
     assert pty_spawn_calls, "PtySession.spawn was not called"
+    assert pty_spawn_calls[0]["env"]["NoDefaultCurrentDirectoryInExePath"] == "1"
     return pty_spawn_calls[0]["argv"], pty_spawn_calls[0]["cwd"]
 
 
