@@ -461,11 +461,12 @@ def _clear_cli_path_caches():
 def _isolate_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path):
     cfg = _maybe_module("agent_takkub.config", force=True)
     secret_hooks = _maybe_module("agent_takkub.provider_secret_hooks", force=True)
-    monkeypatch.setattr(
-        secret_hooks,
-        "_provider_hook_path",
-        lambda provider, _env: tmp_path / "provider-hooks" / provider / "hooks.json",
-    )
+    if secret_hooks is not None:
+        monkeypatch.setattr(
+            secret_hooks,
+            "_provider_hook_path",
+            lambda provider, _env: tmp_path / "provider-hooks" / provider / "hooks.json",
+        )
     # Most orchestration unit tests intentionally assert the legacy
     # synchronous Lead-notice path without running a Qt event loop. Keep those
     # tests focused by disabling the production 60 s inbox window per test;
