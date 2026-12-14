@@ -2,6 +2,16 @@
 
 All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [SemVer](https://semver.org/).
 
+## [v2.3.3] - 2026-12-14
+
+### แก้ไข
+
+- งานจากคิวที่ยังส่งไม่ถึง pane จะถูกส่งต่อเมื่อกู้ session เดิม และยังเรียกดูงานเดิมได้หากกู้คืนจนครบจำนวนครั้ง การเปลี่ยน provider เก็บเวลาที่รับงานจากคิวและข้อมูลอ้างอิงของงานไว้ (#1083)
+- เพิ่ม hook ตรวจการอ่านไฟล์ลับและคำสั่ง shell สำหรับ Codex, Antigravity, OpenCode และ Cursor โดยใช้ `secret_paths` เดียวกับ Claude สำหรับ Codex ต้องตรวจและ trust hook ของ Takkub ผ่าน `/hooks` ก่อน hook จะเริ่มทำงาน (#1097)
+- ปิดบังค่าลับแบบมีเครื่องหมายคำพูดที่มีช่องว่างใน transcript และรายงานของ cockpit (#1097)
+- รายงาน UI ค้างแนบตำแหน่งโค้ดของ worker ที่ watchdog จับได้ โดยตัดชื่อ thread ออก เพื่อใช้วิเคราะห์เหตุการณ์ครั้งถัดไป (#1100)
+- ส่ง dependency snapshot จาก `uv.lock` ให้ GitHub เมื่อ lockfile เปลี่ยน เพื่อให้ Dependabot ใช้เวอร์ชันที่ resolve จริง
+
 ## [v2.3.2] - 2026-12-13
 
 ### เพิ่ม
