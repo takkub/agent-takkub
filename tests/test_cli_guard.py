@@ -100,6 +100,73 @@ def test_secret_read_guard(monkeypatch, tool, inputs) -> None:
     assert cli.cmd_guard(None).get("exit_code") == 2
 
 
+_SECRET = "super-secret-value-123"
+_COMPOSE = "docker compose -f compose.yml -f override.yml"
+_PREFIX = (
+    f"export DUMMY_SECRET={_SECRET} && cp override.yml override.bak && "
+    "sed -i 's/a/b/' override.yml && "
+)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        f"{_COMPOSE} config -q",
+        f"{_COMPOSE} config --quiet --no-interpolate 2>&1 | tail -5",
+        f"{_COMPOSE} config --images; {_COMPOSE} config --services",
+        "docker-compose config --volumes >/dev/null && echo ok",
+    ],
+)
+def test_compose_validation_without_secrets_is_allowed(monkeypatch, tail) -> None:
+    _run(monkeypatch, _payload(_PREFIX + tail), TAKKUB_ROLE="devops")
+    assert cli.cmd_guard(None) == {"ok": True, "msg": ""}
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        f"{_COMPOSE} config",
+        f"{_COMPOSE} config -q --format json",
+        "docker compose config --environment",
+        "docker compose config -q -o out.yml",
+        "docker compose config --no-interpolate",
+        "docker compose config -q; docker compose config",
+        "docker compose config -q & docker compose config",
+        "docker compose config -q $(echo --format=json)",
+        "docker compose config -q \\\n --format json",
+        "docker compose -f .env config -q",
+        r"docker compose -p \" config #\" config -q",
+        r"docker compose -p \" config --format json #\" config -q",
+        r"docker compose -p \' config #\' config -q",
+        'docker compose -p <#"#> x config #" config -q',
+        "docker compose -f - --env-file .env config --images",
+        'bash -c "true; docker compose config -q"',
+        "docker compose config -q && cat .env",
+        "docker compose config -q && docker exec app printenv",
+    ],
+)
+def test_compose_config_that_may_leak_is_denied(monkeypatch, capsys, tail) -> None:
+    _run(monkeypatch, _payload(_PREFIX + tail), TAKKUB_ROLE="devops")
+    assert cli.cmd_guard(None).get("exit_code") == 2
+    err = capsys.readouterr().err
+    for leaked in (_SECRET, "override", "compose.yml", ".env"):
+        assert leaked not in err
+
+
+@pytest.mark.parametrize(
+    ("command", "named"),
+    [
+        (f"{_COMPOSE} config", ("`docker compose config`", "--quiet", "--images")),
+        ("docker exec app printenv", ("`docker exec ... env/printenv`",)),
+    ],
+)
+def test_denial_names_the_blocked_sub_command(monkeypatch, capsys, command, named) -> None:
+    _run(monkeypatch, _payload(_PREFIX + command), TAKKUB_ROLE="devops")
+    assert cli.cmd_guard(None)["exit_code"] == 2
+    err = capsys.readouterr().err
+    assert all(text in err for text in named)
+
+
 _USER_HOOK = {"type": "command", "command": "./user-hook"}
 
 

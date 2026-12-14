@@ -4,6 +4,13 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.3.6] - 2026-12-14
+
+### แก้ไข
+
+- Claude `secret_guard` แยกตรวจคำสั่งย่อยใน compound command: ข้อความ denial ระบุคำสั่งย่อยที่ถูกบล็อกและวิธี validate ที่รองรับโดยไม่โชว์ค่าลับหรือ argument อ่อนไหว · อนุญาตเฉพาะ `docker compose config` แบบไม่แสดงค่าลับ (`--quiet`/`-q`, `--images`, `--services`, `--profiles`, `--volumes`, `--networks`) และยังบล็อกคำสั่งที่เปิดเผยค่าลับ รวมถึง bypass ผ่าน comment, escaped quote และ `-f -` (#1102)
+- คู่มือ `cli-reference` ระบุวิธี validate Compose ที่รองรับ และหมายเหตุว่า guard นี้ทำงานเฉพาะ Claude Code
+
 ## [v2.3.5] - 2026-12-14
 
 ### แก้ไข

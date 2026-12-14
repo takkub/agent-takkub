@@ -6000,10 +6000,13 @@ def cmd_guard(_: argparse.Namespace) -> dict:
 
         if tool_name in {"Read", "Bash", "exec_command"} and isinstance(tool_input, dict):
             from .pane_guard import Verdict
-            from .secret_guard import DENIAL_REASON, project_secret_paths, reads_credentials
+            from .secret_guard import explain_credential_read, project_secret_paths
 
-            if reads_credentials(tool_name, tool_input, cwd, project_secret_paths(_from_project())):
-                verdict = Verdict(False, rule="secret_read", reason=DENIAL_REASON)
+            reason = explain_credential_read(
+                tool_name, tool_input, cwd, project_secret_paths(_from_project())
+            )
+            if reason:
+                verdict = Verdict(False, rule="secret_read", reason=reason)
                 print(f"[takkub guard: {verdict.rule}] {verdict.reason}", file=sys.stderr)
                 _log_guard_denied(role, tool_name, verdict)
                 return {"ok": True, "msg": "", "exit_code": 2}
