@@ -2,6 +2,14 @@
 
 All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [SemVer](https://semver.org/).
 
+## [vNEXT]
+
+## [v2.3.4] - 2026-12-14
+
+### แก้ไข
+
+- Codex pane อนุมัติเฉพาะ hook ตรวจไฟล์ลับของ Takkub ที่ตรงทั้งตำแหน่งและ fingerprint เมื่อ Codex เปิดหน้าตรวจ hook อื่น cockpit จะแสดงว่ารอคำตอบและพักการส่งงานจนกว่าจะออกจากหน้าตรวจ (#1101)
+
 ## [v2.3.3] - 2026-12-14
 
 ### แก้ไข

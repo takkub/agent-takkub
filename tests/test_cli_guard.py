@@ -156,6 +156,36 @@ def test_native_credential_guard_preserves_user_hooks(monkeypatch, tmp_path) -> 
     ]
 
 
+def test_codex_guard_approval_is_scoped_to_the_exact_installed_hook(monkeypatch, tmp_path):
+    import tomllib
+
+    from agent_takkub import provider_secret_hooks
+
+    path = tmp_path / "codex.home" / "hooks.json"
+    path.parent.mkdir()
+    foreign = {"matcher": "Bash", "hooks": [{"command": "takkub _secret-guard codex"}]}
+    path.write_text(json.dumps({"hooks": {"PreToolUse": [foreign]}}), encoding="utf-8")
+    config = path.with_name("config.toml")
+    config.write_text('model = "custom"\n', encoding="utf-8")
+    monkeypatch.setattr(provider_secret_hooks, "_provider_hook_path", lambda *_: path)
+    for _ in range(2):
+        flag, override = provider_secret_hooks.register_secret_hooks(
+            "codex", {"CODEX_HOME": str(path.parent)}, "unused"
+        )
+        assert flag == "-c"
+        state = tomllib.loads(override.replace("hooks.state=", "state=", 1))["state"]
+        assert state == {
+            f"{path.resolve()}:pre_tool_use:1:0": {
+                "trusted_hash": provider_secret_hooks._CODEX_GUARD_HASH,
+            },
+        }
+    assert json.loads(path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"] == [
+        foreign,
+        provider_secret_hooks._CODEX_GUARD,
+    ]
+    assert tomllib.loads(config.read_text(encoding="utf-8")) == {"model": "custom"}
+
+
 class TestDeny:
     def test_blocks_npx_playwright_for_backend(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture

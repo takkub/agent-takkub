@@ -1040,11 +1040,25 @@ def _busy_marker_region(lines: list[str]) -> str:
 
 
 _CODEX_WORKING_LINE_RE = re.compile(r"(?m)^\s*•[ \t]+working(?:[ \t]*\(|…|\.{3}|[ \t]*$)")
+_CODEX_HOOK_REVIEW_COUNT_RE = re.compile(r"\b\d+ hooks? needs? review before (?:it|they) can run\b")
+CODEX_HOOK_REVIEW_PROMPT = "Codex hook review"
+
+
+def _codex_hook_review_on_screen(lines: list[str]) -> bool:
+    text = _busy_marker_region(lines)
+    if "hooks need review" in text and "continue without trusting" in text:
+        return True
+    if _CODEX_HOOK_REVIEW_COUNT_RE.search(text) and ("esc back" in text or "esc close" in text):
+        return True
+    # After the final approval the hook browser remains open until dismissed.
+    if "lifecycle hooks from config" in text and "esc close" in text:
+        return True
+    return "event " in text and "matcher " in text and "toggle · esc back" in text
 
 
 def _classify_ready_screen(lines: list[str]) -> bool:
     region = _ready_region(lines)
-    if not _classify_ready(region):
+    if not _classify_ready(region) or _codex_hook_review_on_screen(lines):
         return False
     # The Codex composer remains visible during turns. Its working status
     # can be above the short footer window used for idle markers.
@@ -3281,9 +3295,10 @@ class PtySession(QObject):
         auto_trust polled for its full 90s budget and gave up, warning Lead
         the pane had never received its task, while the pane had reached a
         genuinely empty ready prompt within ~11s of spawning)."""
-        if self.is_at_ready_prompt():
+        lines = self.display_lines()
+        if _codex_hook_review_on_screen(lines) or _classify_ready_screen(lines):
             return False
-        text = "\n".join(self.display_lines()).lower()
+        text = "\n".join(lines).lower()
         if "trust this folder" in text and (
             _ENTER_CONFIRM_RE.search(text) or "trust and continue" in text or "1. trust" in text
         ):
@@ -3923,8 +3938,7 @@ class PtySession(QObject):
         return None
 
     def is_blocked_on_permission_prompt(self) -> str | None:
-        """Return the matched "1. Yes" option line if the pane is sitting on
-        Claude Code's own tool-permission approval dialog; else ``None``.
+        """Return the active Claude tool approval or Codex hook review prompt.
 
         Distinct from ``is_blocked_on_tty_prompt()``: this is the CLI's own
         in-app modal chrome, not a subprocess prompt, and its numbered-menu
@@ -3944,6 +3958,8 @@ class PtySession(QObject):
             cursor_row = self.screen.cursor.y
         if not lines:
             return None
+        if _codex_hook_review_on_screen(lines):
+            return CODEX_HOOK_REVIEW_PROMPT
         lo = max(0, cursor_row - _PERMISSION_MENU_TAIL_ROWS + 1)
         hi = cursor_row + 1
         window = lines[lo:hi]

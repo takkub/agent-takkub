@@ -412,6 +412,17 @@ class TestListStatusDetailed:
         result = orch.list_status_detailed("default")
         assert result["qa"]["blocked_reason"] is None
 
+    def test_hook_review_blocks_codex_before_work_starts(self, runtime_tmp: pathlib.Path) -> None:
+        from agent_takkub.pty_session import PtySession
+
+        pane = _FakePane(state="active", transcript_path=None)
+        pane.session = PtySession(cols=100, rows=25)
+        pane.session._feed_and_log(b"Hooks need review\r\nContinue without trusting")
+        pane.session._alive = True
+        orch = self._setup_orch(pane, role="codex")
+
+        assert orch.list_status_detailed("default")["codex"]["blocked_reason"] == "permission"
+
 
 class TestPaneStatusReport:
     def test_any_stalled_false_when_no_stall(self, runtime_tmp: pathlib.Path) -> None:
