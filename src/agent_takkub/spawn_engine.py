@@ -3876,18 +3876,9 @@ class SpawnEngineMixin:
         else:
             env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
         env["TAKKUB_CLI_BIN_DIR"] = bin_dir  # #642
-        secret_hook_argv: tuple[str, ...] = ()
-        try:
-            from .provider_secret_hooks import register_secret_hooks
+        from .provider_secret_hooks import cleanup_all_legacy_secret_hooks
 
-            secret_hook_argv = register_secret_hooks(spec.name, env, provider_bin) or ()
-            if secret_hook_argv and sys.platform == "win32":
-                # cmd.exe can otherwise resolve the approved guard's bare
-                # command in the project cwd before the cockpit bin on PATH.
-                env["NoDefaultCurrentDirectoryInExePath"] = "1"
-        except (AttributeError, OSError, ValueError):
-            _log.exception("could not register the credential guard for %s", spec.name)
-            _log_event("provider_secret_guard_unavailable", project=project_ns, provider=spec.name)
+        cleanup_all_legacy_secret_hooks(env)
         # Lead gets the Lead capability token (authorises Lead-only
         # takkub CLI commands) instead of a per-pane teammate token —
         # mirrors the claude branch below (#101).
@@ -4272,7 +4263,7 @@ class SpawnEngineMixin:
             provider_bin,
             provider_id=spec.name,
             cwd=spawn_cwd,
-            autonomy_argv=[*autonomy_argv, *secret_hook_argv],
+            autonomy_argv=autonomy_argv,
             model_argv=model_argv,
             effort_argv=effort_argv,
             mcp_argv=mcp_argv,

@@ -3137,13 +3137,13 @@ class LeadInboxMixin:
             return
         kind = {
             "trust": "trust/onboarding modal",
-            "permission": "หน้าตรวจสิทธิ์หรือ hook",
+            "permission": "tool-permission approval dialog",
             "feedback": "CLI survey/feedback prompt",
         }.get(reason, "interactive shell prompt")
         msg = (
             f"⚠️ [delivery-blocked-prompt] {role_name} pane ติดอยู่ที่ {kind} "
-            f"ที่ต้องกดตอบก่อนถึงจะรับ task ได้ — เปิด pane เพื่อตรวจสอบ "
-            f"แล้วใช้เมนู ⋯ → ปลดล็อกการพิมพ์ หากต้องตอบเอง (issue #186)"
+            f"ที่ต้องกดตอบก่อนถึงจะรับ task ได้ — cockpit กำลัง auto-answer อยู่ "
+            f"ถ้ายังไม่เคลียร์เองให้เข้าไปดู pane ตรงๆ (issue #186)"
         )
         self._notify_lead(project_ns, msg, kind="delivery-blocked-prompt")
         _log_event(
@@ -3176,7 +3176,7 @@ class LeadInboxMixin:
             return
         kind = {
             "trust": "trust/onboarding modal",
-            "permission": "หน้าตรวจสิทธิ์หรือ hook",
+            "permission": "tool-permission approval dialog",
             "account_pending": "account-pending gate",
             "feedback": "CLI survey/feedback prompt",
             "ownership_lock": "session ownership lock (open in another app)",

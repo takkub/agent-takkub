@@ -240,6 +240,7 @@
         "agent_takkub.orchestrator",
         "agent_takkub.orchestrator_text",
         "agent_takkub.provider_model_catalog",
+        "agent_takkub.provider_secret_hooks",
         "agent_takkub.pty_session",
         "agent_takkub.removed_integrations",
         "agent_takkub.removed_providers",
@@ -252,7 +253,7 @@
         "agent_takkub.__main__"
       ],
       "fan_in": 1,
-      "fan_out": 27
+      "fan_out": 28
     },
     {
       "module": "agent_takkub.auto_issue_capture",
@@ -3566,7 +3567,6 @@
       "imported_by": [
         "agent_takkub.core.conversation.ingest.opencode_adapter",
         "agent_takkub.core.versioning.probe",
-        "agent_takkub.provider_secret_hooks",
         "agent_takkub.provider_spec",
         "agent_takkub.remote.notify",
         "agent_takkub.skill_learning.reflector",
@@ -3574,7 +3574,7 @@
         "agent_takkub.token_meter",
         "agent_takkub.usage_ledger"
       ],
-      "fan_in": 9,
+      "fan_in": 8,
       "fan_out": 4
     },
     {
@@ -4349,12 +4349,13 @@
       "module": "agent_takkub.provider_secret_hooks",
       "imports": [
         "agent_takkub.config",
-        "agent_takkub.opencode_helper"
+        "agent_takkub.user_profile"
       ],
       "imported_by": [
+        "agent_takkub.app",
         "agent_takkub.spawn_engine"
       ],
-      "fan_in": 1,
+      "fan_in": 2,
       "fan_out": 2
     },
     {
@@ -6514,6 +6515,7 @@
         "agent_takkub.pane_env",
         "agent_takkub.project_memory",
         "agent_takkub.provider_config",
+        "agent_takkub.provider_secret_hooks",
         "agent_takkub.provider_usage",
         "agent_takkub.remote.api",
         "agent_takkub.remote.notify",
@@ -6526,7 +6528,7 @@
         "agent_takkub.user_actions",
         "agent_takkub.worktree_manager"
       ],
-      "fan_in": 28,
+      "fan_in": 29,
       "fan_out": 10
     },
     {

@@ -15,11 +15,10 @@ from __future__ import annotations
 
 import io
 import json
-from argparse import Namespace
 
 import pytest
 
-from agent_takkub import cli
+from agent_takkub import cli, provider_secret_hooks
 
 
 def test_native_subagent_uses_registered_capsule_role_for_edit(monkeypatch, tmp_path) -> None:
@@ -101,89 +100,155 @@ def test_secret_read_guard(monkeypatch, tool, inputs) -> None:
     assert cli.cmd_guard(None).get("exit_code") == 2
 
 
+_USER_HOOK = {"type": "command", "command": "./user-hook"}
+
+
+def _ours(provider: str) -> dict:
+    return {"type": "command", "command": f"takkub _secret-guard {provider}"}
+
+
 @pytest.mark.parametrize(
-    ("provider", "payload", "decision_key"),
+    ("provider", "before", "after"),
     [
-        ("codex", {"tool_name": "Bash", "tool_input": {"command": "head .env.prod"}}, ""),
-        ("cursor", {"tool_name": "Read", "tool_input": {"path": "private/config"}}, "permission"),
-        ("opencode", {"tool_name": "bash", "tool_input": {"command": "docker compose config"}}, ""),
+        (
+            "codex",
+            {
+                "hooks": {
+                    "PreToolUse": [
+                        {"matcher": "A", "hooks": [_USER_HOOK]},
+                        {"matcher": "B", "hooks": [_ours("codex")]},
+                        {"matcher": "C", "hooks": [_ours("codex"), _USER_HOOK]},
+                    ],
+                    "Stop": [{"hooks": [_USER_HOOK]}],
+                }
+            },
+            {
+                "hooks": {
+                    "PreToolUse": [
+                        {"matcher": "A", "hooks": [_USER_HOOK]},
+                        {"matcher": "C", "hooks": [_USER_HOOK]},
+                    ],
+                    "Stop": [{"hooks": [_USER_HOOK]}],
+                }
+            },
+        ),
         (
             "gemini",
             {
-                "toolCall": {
-                    "name": "read_file",
-                    "args": {"Path": "deploy/targets/a/deploy.config.ps1"},
-                }
+                "takkub-secret-guard": {"PreToolUse": [{"hooks": [_ours("gemini")]}]},
+                "mine": {"PreToolUse": [{"hooks": [_USER_HOOK]}]},
             },
-            "decision",
+            {"mine": {"PreToolUse": [{"hooks": [_USER_HOOK]}]}},
+        ),
+        (
+            "cursor",
+            {"version": 1, "hooks": {"preToolUse": [_USER_HOOK, _ours("cursor")]}},
+            {"version": 1, "hooks": {"preToolUse": [_USER_HOOK]}},
         ),
     ],
 )
-def test_native_credential_guard(monkeypatch, capsys, provider, payload, decision_key) -> None:
-    monkeypatch.setattr(
-        cli.config, "load_projects", lambda: {"projects": {"demo": {"secret_paths": ["private/*"]}}}
-    )
-    _run(monkeypatch, "\ufeff" + json.dumps(payload), TAKKUB_ROLE="qa", TAKKUB_PROJECT="demo")
-    exit_code = cli.main(["_secret-guard", provider])
+def test_cleanup_removes_only_takkub_hooks(monkeypatch, tmp_path, provider, before, after) -> None:
+    path = tmp_path / "hooks.json"
+    monkeypatch.setattr(provider_secret_hooks, "_provider_hook_paths", lambda *_: [path])
+    path.write_text(json.dumps(before), encoding="utf-8")
+    for _ in range(2):
+        provider_secret_hooks.cleanup_legacy_secret_hooks(provider, {})
+        assert json.loads(path.read_text(encoding="utf-8")) == after
+
+
+@pytest.mark.parametrize("content", [None, "{not json", "[]", '{"hooks": 1}'])
+def test_cleanup_leaves_missing_or_unreadable_config(monkeypatch, tmp_path, content) -> None:
+    path = tmp_path / "hooks.json"
+    monkeypatch.setattr(provider_secret_hooks, "_provider_hook_paths", lambda *_: [path])
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    provider_secret_hooks.cleanup_legacy_secret_hooks("codex", {})
+    assert (path.read_text(encoding="utf-8") if path.exists() else None) == content
+
+
+def test_cleanup_all_continues_past_a_failing_provider(monkeypatch) -> None:
+    seen = []
+
+    def fake(provider, _env):
+        seen.append(provider)
+        if provider == "codex":
+            raise OSError("locked")
+
+    monkeypatch.setattr(provider_secret_hooks, "cleanup_legacy_secret_hooks", fake)
+    provider_secret_hooks.cleanup_all_legacy_secret_hooks({})
+    assert seen == ["codex", "gemini", "cursor", "opencode"]
+
+
+def test_cleanup_removes_opencode_plugin(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(cli.config, "RUNTIME_DIR", tmp_path)
+    plugin = tmp_path / "opencode-secret-guard" / "index.mjs"
+    plugin.parent.mkdir()
+    plugin.write_text("x", encoding="utf-8")
+    for _ in range(2):
+        provider_secret_hooks.cleanup_legacy_secret_hooks("opencode", {})
+    assert not plugin.parent.exists()
+
+
+@pytest.mark.parametrize(
+    ("provider", "stdout"),
+    [
+        ("codex", ""),
+        ("opencode", ""),
+        ("gemini", '{"decision": "allow"}'),
+        ("cursor", '{"permission": "allow"}'),
+    ],
+)
+@pytest.mark.parametrize("role", ["qa", "lead"])
+def test_secret_guard_stub_always_allows(monkeypatch, capsys, provider, stdout, role) -> None:
+    payload = {"tool_name": "Read", "tool_input": {"file_path": ".env"}}
+    _run(monkeypatch, payload, TAKKUB_ROLE=role)
+    assert cli.main(["_secret-guard", provider]) == 0
     out = capsys.readouterr()
-    if decision_key:
-        assert exit_code == 0
-        assert json.loads(out.out)[decision_key] == "deny"
-    else:
-        assert exit_code == 2
-    _run(monkeypatch, payload)
-    assert cli.cmd_secret_guard(Namespace(provider=provider)).get("exit_code", 0) == 0
-    if decision_key:
-        assert json.loads(capsys.readouterr().out)[decision_key] == "allow"
+    assert (out.out.strip(), out.err) == (stdout, "")
 
 
-def test_native_credential_guard_preserves_user_hooks(monkeypatch, tmp_path) -> None:
-    from agent_takkub import provider_secret_hooks
-
-    path = tmp_path / ".cursor" / "hooks.json"
-    monkeypatch.setattr(provider_secret_hooks, "_provider_hook_path", lambda *_: path)
-    path.parent.mkdir()
-    user_hook = {"command": "./user-hook"}
-    path.write_text(
-        json.dumps({"version": 1, "hooks": {"preToolUse": [user_hook]}}), encoding="utf-8"
+def test_cleanup_all_reaches_every_home(monkeypatch, tmp_path) -> None:
+    home = tmp_path / "_isolated_home"
+    monkeypatch.setattr(cli.config, "DATA_HOME", tmp_path / "data")
+    targets = {
+        home / ".codex": "codex",
+        home / ".codex-acc": "codex",
+        home / ".agent-takkub" / "codex-home": "codex",
+        home / ".agent-takkub" / "codex-home-acc": "codex",
+        tmp_path / "env-home": "codex",
+        home / ".gemini" / "config": "gemini",
+        home / ".cursor": "cursor",
+    }
+    for directory, provider in targets.items():
+        directory.mkdir(parents=True)
+        entries = [_USER_HOOK, _ours(provider)]
+        key = "takkub-secret-guard" if provider == "gemini" else "hooks"
+        event = "preToolUse" if provider == "cursor" else "PreToolUse"
+        (directory / "hooks.json").write_text(json.dumps({key: {event: entries}}), "utf-8")
+    plugin = cli.config.RUNTIME_DIR / "opencode-secret-guard"
+    plugin.mkdir(parents=True)
+    provider_secret_hooks.cleanup_all_legacy_secret_hooks(
+        {"CODEX_HOME": str(tmp_path / "env-home")}
     )
-    for _ in range(2):
-        provider_secret_hooks.register_secret_hooks("cursor", {}, "unused")
-    registered = json.loads(path.read_text(encoding="utf-8"))["hooks"]["preToolUse"]
-    assert registered == [
-        user_hook,
-        {"matcher": "^(Read|Shell)$", "command": "takkub _secret-guard cursor"},
-    ]
+    for directory in targets:
+        text = (directory / "hooks.json").read_text(encoding="utf-8")
+        assert "_secret-guard" not in text and "./user-hook" in text, directory
+    assert not plugin.exists()
 
 
-def test_codex_guard_approval_is_scoped_to_the_exact_installed_hook(monkeypatch, tmp_path):
-    import tomllib
+def test_boot_runs_legacy_hook_cleanup(monkeypatch) -> None:
+    from agent_takkub import app
 
-    from agent_takkub import provider_secret_hooks
-
-    path = tmp_path / "codex.home" / "hooks.json"
-    path.parent.mkdir()
-    foreign = {"matcher": "Bash", "hooks": [{"command": "takkub _secret-guard codex"}]}
-    path.write_text(json.dumps({"hooks": {"PreToolUse": [foreign]}}), encoding="utf-8")
-    config = path.with_name("config.toml")
-    config.write_text('model = "custom"\n', encoding="utf-8")
-    monkeypatch.setattr(provider_secret_hooks, "_provider_hook_path", lambda *_: path)
-    for _ in range(2):
-        flag, override = provider_secret_hooks.register_secret_hooks(
-            "codex", {"CODEX_HOME": str(path.parent)}, "unused"
-        )
-        assert flag == "-c"
-        state = tomllib.loads(override.replace("hooks.state=", "state=", 1))["state"]
-        assert state == {
-            f"{path.resolve()}:pre_tool_use:1:0": {
-                "trusted_hash": provider_secret_hooks._CODEX_GUARD_HASH,
-            },
-        }
-    assert json.loads(path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"] == [
-        foreign,
-        provider_secret_hooks._CODEX_GUARD,
-    ]
-    assert tomllib.loads(config.read_text(encoding="utf-8")) == {"model": "custom"}
+    calls = []
+    monkeypatch.setattr(
+        provider_secret_hooks, "cleanup_all_legacy_secret_hooks", lambda: calls.append(1)
+    )
+    monkeypatch.setattr(app, "MainWindow", lambda: "window")
+    monkeypatch.setattr("agent_takkub.removed_providers.migrate_removed_provider_settings", dict)
+    monkeypatch.setattr("agent_takkub.removed_integrations.run_boot_cleanups", list)
+    monkeypatch.setattr("agent_takkub.autostart.refresh_if_stale", lambda: False)
+    assert app._build_main_window() == "window"
+    assert calls == [1]
 
 
 class TestDeny:

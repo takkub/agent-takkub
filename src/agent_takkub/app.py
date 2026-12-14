@@ -1166,7 +1166,24 @@ def _build_main_window():
             _boot_log("autostart entry re-pointed at the current interpreter")
     except Exception as e:  # pragma: no cover - defensive, must never block boot
         _boot_log(f"autostart refresh errored: {type(e).__name__}: {e}")
+    _start_legacy_hook_cleanup()
     return MainWindow()
+
+
+def _start_legacy_hook_cleanup() -> None:
+    """Strip the v2.3.3/v2.3.4 credential hooks even if no codex/gemini pane is
+    ever spawned. Off the Qt thread: it walks several home directories."""
+    try:
+        from .provider_secret_hooks import cleanup_all_legacy_secret_hooks
+
+        if os.environ.get("TAKKUB_BOOT_SWEEP_SYNC"):
+            cleanup_all_legacy_secret_hooks()
+            return
+        threading.Thread(
+            target=cleanup_all_legacy_secret_hooks, daemon=True, name="legacy-hook-cleanup"
+        ).start()
+    except Exception as e:  # pragma: no cover - defensive, must never block boot
+        _boot_log(f"legacy hook cleanup errored: {type(e).__name__}: {e}")
 
 
 def _run_auto_migrate_headless() -> None:

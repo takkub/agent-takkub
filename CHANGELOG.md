@@ -4,6 +4,14 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.3.5] - 2026-12-14
+
+### แก้ไข
+
+- ถอด PreToolUse secret-guard hook ของ Codex, Antigravity, OpenCode และ Cursor ที่เพิ่มใน v2.3.3 และตัวตรวจจับหน้า Codex hook review ที่เพิ่มใน v2.3.4
+- คง `takkub _secret-guard` ไว้เป็น no-op ที่ allow เสมอ และล้าง hook ค้างจากทุก Codex home, Gemini, Cursor และ OpenCode อัตโนมัติตอนเปิด cockpit โดยคง user hooks เดิมไว้
+- ข้อจำกัด multi-provider: provider ที่ไม่ใช่ Claude ไม่มี PreToolUse hook กันการอ่านไฟล์ลับแล้ว (กลับไปเทียบเท่า v2.3.2) ส่วน `secret_redact` และ `cmd_guard` ของ Claude ยังทำงานตามเดิม
+
 ## [v2.3.4] - 2026-12-14
 
 ### แก้ไข

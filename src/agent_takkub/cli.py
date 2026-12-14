@@ -5912,45 +5912,13 @@ def _notify_lead_of_guard_block(role: str, verdict: object) -> None:
 
 
 def cmd_secret_guard(args: argparse.Namespace) -> dict:
-    from .secret_guard import DENIAL_REASON, project_secret_paths, reads_credentials
-
-    payload = _read_hook_stdin()
-    provider = args.provider
-    inputs = payload.get("tool_input")
-    tool = payload.get("tool_name")
-    if provider == "gemini":
-        call = payload.get("toolCall")
-        if isinstance(call, dict):
-            tool = call.get("name")
-            inputs = call.get("args")
-    cwd = payload.get("cwd")
-    if isinstance(inputs, dict):
-        tool_cwd = inputs.get("workdir") or inputs.get("working_directory")
-        if isinstance(tool_cwd, str) and tool_cwd:
-            cwd = tool_cwd
-    denied = (
-        bool(_from_role())
-        and isinstance(tool, str)
-        and isinstance(inputs, dict)
-        and reads_credentials(
-            tool,
-            inputs,
-            cwd if isinstance(cwd, str) else None,
-            project_secret_paths(_from_project()),
-        )
-    )
-    decision = "deny" if denied else "allow"
-    if provider == "gemini":
-        print(json.dumps({"decision": decision, **({"reason": DENIAL_REASON} if denied else {})}))
-    elif provider == "cursor":
-        print(
-            json.dumps(
-                {"permission": decision, **({"agent_message": DENIAL_REASON} if denied else {})}
-            )
-        )
-    elif denied:
-        print(DENIAL_REASON, file=sys.stderr)
-        return {"ok": True, "exit_code": 2}
+    """Allow-all stub for hooks v2.3.3/v2.3.4 left in provider configs: a
+    missing command exits 2, which codex/cursor read as BLOCK."""
+    _read_hook_stdin()  # drain, so the hook's writer never hits a closed pipe
+    if args.provider == "gemini":
+        print(json.dumps({"decision": "allow"}))
+    elif args.provider == "cursor":
+        print(json.dumps({"permission": "allow"}))
     return {"ok": True}
 
 

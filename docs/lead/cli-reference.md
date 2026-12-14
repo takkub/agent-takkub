@@ -111,8 +111,6 @@ takkub skills learned archive|revive <name> · archived · curate  # archive = �
 
 `takkub spawn` ไม่ค่อยใช้ — Lead ใช้ `assign` แทน (orchestrator spawn อัตโนมัติถ้า pane ยังไม่เปิด)
 
-ตัวป้องกันการอ่านข้อมูลลับใช้ hook ของแต่ละ provider กับ pane ที่เปิดใหม่ และใช้ `secret_paths` ของโปรเจกต์ร่วมกับรายการเริ่มต้น สำหรับ Codex ให้ตรวจและ trust เฉพาะ hook `takkub _secret-guard codex` ผ่าน `/hooks` ตามระบบ trust ของ Codex การกรอง transcript และรายงานทำงานที่ cockpit โดยตรง
-
 ## Tooling ที่ pane มี (รายละเอียด)
 
 - **Plugin พื้นฐานของทุก pane = pordee เท่านั้น (2.2.61)** — superpowers / official marketplace / UI-UX Pro Max ไม่ถูกติดตั้งหรือส่งเข้า pane แล้ว (ตรวจ prod: แทบไม่ถูกใช้) · จะให้ role ใดได้ต้องติดตั้งเองแล้วเปิดใน Plugins Matrix

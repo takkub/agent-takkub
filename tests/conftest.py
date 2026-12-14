@@ -462,10 +462,16 @@ def _isolate_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path):
     cfg = _maybe_module("agent_takkub.config", force=True)
     secret_hooks = _maybe_module("agent_takkub.provider_secret_hooks", force=True)
     if secret_hooks is not None:
+        # Cleanup rewrites provider configs: fake the home, and drop any path
+        # (inherited CODEX_HOME, account registry) that escapes tmp_path.
+        real_paths = secret_hooks._provider_hook_paths
+        monkeypatch.setattr(secret_hooks, "_home", lambda: tmp_path / "_isolated_home")
         monkeypatch.setattr(
             secret_hooks,
-            "_provider_hook_path",
-            lambda provider, _env: tmp_path / "provider-hooks" / provider / "hooks.json",
+            "_provider_hook_paths",
+            lambda provider, env: [
+                p for p in real_paths(provider, env) if p.is_relative_to(tmp_path)
+            ],
         )
     # Most orchestration unit tests intentionally assert the legacy
     # synchronous Lead-notice path without running a Qt event loop. Keep those

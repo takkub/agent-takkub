@@ -113,15 +113,11 @@ def _spawn_codex_and_capture_argv(qapp, monkeypatch, tmp_path) -> tuple[list[str
 
     assert ok is True, msg
     assert pty_spawn_calls, "PtySession.spawn was not called"
-    assert pty_spawn_calls[0]["env"]["NoDefaultCurrentDirectoryInExePath"] == "1"
     return pty_spawn_calls[0]["argv"], pty_spawn_calls[0]["cwd"]
 
 
 def test_assemble_generic_argv_reproduces_live_branch_argv(qapp, monkeypatch, tmp_path):
-    from agent_takkub.provider_secret_hooks import _CODEX_GUARD_HASH
-
     real_argv, spawn_cwd = _spawn_codex_and_capture_argv(qapp, monkeypatch, tmp_path)
-    hook_path = (tmp_path / "provider-hooks" / "codex" / "hooks.json").resolve()
 
     # #961: the teammate cheatsheet rides in argv, not in an AGENTS.md.
     instr = [a for a in real_argv if a.startswith("developer_instructions=")]
@@ -140,9 +136,6 @@ def test_assemble_generic_argv_reproduces_live_branch_argv(qapp, monkeypatch, tm
             "apps",
             "-c",
             "check_for_update_on_startup=false",  # #990
-            "-c",
-            f"hooks.state={{ '{hook_path}:pre_tool_use:0:0' = "
-            f"{{ trusted_hash = '{_CODEX_GUARD_HASH}' }} }}",
         ],
         model_argv=["--model", "gpt-5-codex"],
         effort_argv=["-c", "model_reasoning_effort=high"],

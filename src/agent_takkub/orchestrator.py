@@ -161,7 +161,6 @@ from .pipeline_executor import (  # re-exported for test imports; mixin provides
     _split_shard,
 )
 from .pty_session import (  # re-exported for test imports
-    CODEX_HOOK_REVIEW_PROMPT,
     PtySession,
     WritePriority,
     run_teardown,
@@ -13626,12 +13625,6 @@ class Orchestrator(
                     last_progress_ts = self._compute_last_progress_ts(role, project_ns, pane)
                 except Exception:
                     last_progress_ts = 0.0
-            if state == "active" and pane.session is not None and pane.session.is_alive:
-                try:
-                    if pane.session.is_blocked_on_permission_prompt() == CODEX_HOOK_REVIEW_PROMPT:
-                        blocked_reason = "permission"
-                except Exception:
-                    pass
             if state == "working" and pane.session is not None and pane.session.is_alive:
                 if last_progress_ts > 0:
                     silent_for = now - last_progress_ts
@@ -19649,12 +19642,7 @@ class Orchestrator(
         lead = self._project_panes(project).get(LEAD.name)
         if not (lead and lead.session and lead.session.is_alive):
             return
-        if prompt_line == CODEX_HOOK_REVIEW_PROMPT:
-            msg = (
-                f"⛔ [{role}] Codex รอให้ตรวจ hook เปิด pane แล้วใช้เมนู "
-                f"⋯ → ปลดล็อกการพิมพ์ เพื่อตรวจและออกจากหน้า review (#1101)"
-            )
-        elif kind == "permission":
+        if kind == "permission":
             msg = (
                 f"⛔ [{role}] ค้างที่ permission-prompt: '{prompt_line}' — "
                 f"tool-permission dialog ของ CLI เอง (ไม่ใช่ subprocess) รอกด 1/2/3 "

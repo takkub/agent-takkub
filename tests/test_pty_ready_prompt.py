@@ -22,28 +22,6 @@ def _feed_screen(*lines: str) -> PtySession:
     return s
 
 
-@pytest.mark.parametrize(
-    "modal",
-    [
-        ("Hooks need review", "1 hook is new or changed.", "Continue without trusting"),
-        ("PreToolUse hooks", "1 hook needs review before it can run.", "t trust · esc back"),
-        ("PreToolUse hooks", "2 hooks need review before they can run.", "t trust · esc back"),
-        ("PreToolUse hooks", "Event    PreToolUse", "Matcher  Bash", "space toggle · esc back"),
-        ("Hooks", "Lifecycle hooks from config and enabled plugins.", "enter details · esc close"),
-    ],
-)
-def test_codex_hook_review_blocks_delivery_and_folder_auto_trust(modal):
-    from agent_takkub.lead_inbox import _prompt_block_reason
-
-    session = _feed_screen("Do you trust the contents of this directory", *modal, "fast off")
-    assert not session.is_at_ready_prompt()
-    assert not session.is_at_trust_prompt()
-    assert _prompt_block_reason(session) == "permission"
-    session._feed_and_log(b"\x1b[2J\x1b[Hfast off")
-    assert _prompt_block_reason(session) is None
-    assert session.is_at_ready_prompt()
-
-
 def test_gemini_thinking_with_input_box_is_not_ready() -> None:
     # gemini renders the input prompt AND the cancel indicator at once.
     s = _feed_screen(

@@ -142,10 +142,7 @@ def _assert_windows_codex_trust_and_policy(argv):
     config_values = [v for v in config_values if not v.startswith("developer_instructions=")]
     # #990: the update-check opt-out rides with the autonomy flags, first.
     assert config_values[0] == "check_for_update_on_startup=false"
-    assert config_values[1].startswith("hooks.state={ '")
-    assert "hooks.json:pre_tool_use:0:0' = { trusted_hash = 'sha256:" in config_values[1]
-    assert "--dangerously-bypass-hook-trust" not in argv
-    config_values = config_values[2:]
+    config_values = config_values[1:]
     # #1092: exactly one `projects=` inline table — a second would replace it.
     assert config_values[0].startswith("projects={ '")
     assert config_values[0].endswith("' = { trust_level = 'trusted' } }")
@@ -165,9 +162,6 @@ def test_windows_codex_trust_assertion_accepts_lowercase_host_path():
             "apps",
             "-c",
             "check_for_update_on_startup=false",
-            "-c",
-            "hooks.state={ '/tmp/profile/hooks.json:pre_tool_use:0:0' = "
-            "{ trusted_hash = 'sha256:fixture' } }",
             "-c",
             "projects={ '/tmp/project' = { trust_level = 'trusted' } }",
             "-c",
