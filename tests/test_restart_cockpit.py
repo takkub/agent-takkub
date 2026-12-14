@@ -39,6 +39,22 @@ def qapp() -> QCoreApplication:
     return app
 
 
+def test_windows_predecessor_exit_logs_native_code(monkeypatch):
+    import psutil
+
+    from agent_takkub import app
+
+    seen = []
+    monkeypatch.setattr(app, "_boot_log", seen.append)
+    monkeypatch.setattr(
+        psutil, "Process", lambda pid: types.SimpleNamespace(wait=lambda timeout: -2147417843)
+    )
+
+    app._record_windows_predecessor_exit(1234)
+
+    assert seen == ["[lifecycle] Windows predecessor pid=1234 exit=0x8001010d"]
+
+
 def _make_window_stub(monkeypatch: pytest.MonkeyPatch) -> mw_mod.MainWindow:
     """Return a MainWindow-like object without a real Qt widget tree."""
     with patch.object(mw_mod.MainWindow, "__init__", lambda self: None):

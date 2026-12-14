@@ -10,6 +10,7 @@ codex pane. Hard rules:
 from __future__ import annotations
 
 import json
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -305,6 +306,53 @@ class TestEffectiveProviderFor:
         fake_now[0] += provider_config._PROVIDER_AVAILABLE_TTL_S + 1
         monkeypatch.setattr(ch, "find_codex_executable", lambda: None)
         assert provider_config._provider_available("codex") is False
+
+    def test_desktop_discovery_keeps_qt_responsive_on_cold_and_expired_cache(
+        self, monkeypatch: pytest.MonkeyPatch, _qt_session_app
+    ) -> None:
+        from PyQt6.QtCore import QTimer
+
+        from agent_takkub import codex_helper, provider_state
+
+        entered = threading.Event()
+        release = threading.Event()
+        found = ["C:/fake/codex.exe"]
+        calls = []
+
+        def find_codex():
+            calls.append(threading.get_ident())
+            entered.set()
+            release.wait(5)
+            return found[0]
+
+        monkeypatch.setattr(provider_state, "is_disabled", lambda _provider: False)
+        monkeypatch.setattr(codex_helper, "find_codex_executable", find_codex)
+        monkeypatch.setattr(provider_config, "_provider_discovery_ui", True)
+        monkeypatch.setattr(provider_config, "_provider_discovery_pending", {})
+
+        def wait_for_probe(previous):
+            assert provider_config._provider_available("codex") is previous
+            assert entered.wait(2)
+            qt_tick = []
+            QTimer.singleShot(0, lambda: qt_tick.append(True))
+            _qt_session_app.processEvents()
+            assert qt_tick == [True]
+            assert provider_config._provider_available("codex") is previous
+            release.set()
+            provider_config._provider_discovery_pending["codex"].result(timeout=2)
+
+        try:
+            wait_for_probe(None)
+            assert provider_config._provider_available("codex") is True
+            provider_config._provider_cli_installed_cache["codex"] = (0.0, True)
+            entered.clear()
+            release.clear()
+            found[0] = None
+            wait_for_probe(True)
+            assert provider_config._provider_available("codex") is False
+            assert len(calls) == 2 and all(ident != threading.get_ident() for ident in calls)
+        finally:
+            release.set()
 
 
 class TestProviderUnavailableSubstitutionNotice:

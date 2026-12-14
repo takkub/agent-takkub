@@ -239,6 +239,7 @@
         "agent_takkub.main_window",
         "agent_takkub.orchestrator",
         "agent_takkub.orchestrator_text",
+        "agent_takkub.provider_config",
         "agent_takkub.provider_model_catalog",
         "agent_takkub.provider_secret_hooks",
         "agent_takkub.pty_session",
@@ -253,7 +254,7 @@
         "agent_takkub.__main__"
       ],
       "fan_in": 1,
-      "fan_out": 28
+      "fan_out": 29
     },
     {
       "module": "agent_takkub.auto_issue_capture",
@@ -430,11 +431,12 @@
         "agent_takkub.decide",
         "agent_takkub.orchestrator",
         "agent_takkub.project_memory",
+        "agent_takkub.provider_config",
         "agent_takkub.skill_learning_mixin",
         "agent_takkub.web_office",
         "agent_takkub.web_office_actions"
       ],
-      "fan_in": 10,
+      "fan_in": 11,
       "fan_out": 0
     },
     {
@@ -4217,6 +4219,7 @@
       "imports": [
         "agent_takkub._pty_backend",
         "agent_takkub.accounts_adapter",
+        "agent_takkub.bg_pool",
         "agent_takkub.cached_read",
         "agent_takkub.codex_helper",
         "agent_takkub.config",
@@ -4231,6 +4234,7 @@
         "agent_takkub.user_profile"
       ],
       "imported_by": [
+        "agent_takkub.app",
         "agent_takkub.auto_resume",
         "agent_takkub.cli",
         "agent_takkub.cli_server",
@@ -4265,8 +4269,8 @@
         "agent_takkub.user_profile",
         "agent_takkub.web_office"
       ],
-      "fan_in": 33,
-      "fan_out": 14
+      "fan_in": 34,
+      "fan_out": 15
     },
     {
       "module": "agent_takkub.provider_install",

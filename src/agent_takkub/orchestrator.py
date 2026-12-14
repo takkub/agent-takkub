@@ -1409,10 +1409,63 @@ def _restart_reason_suffix(restart_info: dict) -> str:
     return ""
 
 
-_V2_CONTEXT_MISSING_NOTE = (
-    "(cockpit: ใบงานนี้ไม่มี project context แนบ — ตัวสร้าง context ไม่ทันเวลา "
-    'ถ้าต้องใช้ความรู้เดิมของโปรเจคให้ค้นเองด้วย `takkub search "<คำค้น>"`)'
-)
+_CONTEXT_INLINE_WAIT_S = 0.3
+_CONTEXT_ATTACHMENT_DEADLINE_S = 2.0
+
+
+def _attach_late_context(future, cancel_event, started, project_ns, role_name) -> str:
+    directory = _task_handoff_dir(project_ns or "default", create=False)
+    path = directory / f"context-{_uuid.uuid4().hex}.md"
+    remaining = max(0.0, _CONTEXT_ATTACHMENT_DEADLINE_S - (time.monotonic() - started))
+
+    def cancel() -> None:
+        cancel_event.set()
+        future.cancel()
+
+    timer = threading.Timer(remaining, cancel)
+    timer.daemon = True
+    timer.start()
+
+    def save(completed) -> None:
+        timer.cancel()
+        elapsed = time.monotonic() - started
+        attached = False
+        try:
+            if not cancel_event.is_set() and elapsed <= _CONTEXT_ATTACHMENT_DEADLINE_S:
+                context = completed.result()
+                if context:
+                    directory.mkdir(parents=True, exist_ok=True)
+                    staging = path.with_suffix(".tmp")
+                    try:
+                        staging.write_text(context, encoding="utf-8")
+                        staging.replace(path)
+                    finally:
+                        staging.unlink(missing_ok=True)
+                    attached = True
+        except Exception:
+            _log_event("context_builder_hook_error", role=role_name, project=project_ns)
+        _log_event(
+            "context_builder_late",
+            role=role_name,
+            project=project_ns,
+            elapsed_ms=round(elapsed * 1000),
+            attached=attached,
+        )
+
+    def on_done(completed) -> None:
+        # A future that finished just after result() timed out can invoke
+        # this callback inline on the caller; keep disk writes off Qt then too.
+        if threading.current_thread() is threading.main_thread():
+            bg_pool.submit(save, completed)
+        else:
+            save(completed)
+
+    future.add_done_callback(on_done)
+    return (
+        f'(cockpit: อ่าน project context ของใบงานนี้ที่ "{path.as_posix()}" '
+        "ก่อนนำข้อมูลเดิมของโปรเจคไปใช้ ถ้าไฟล์ยังไม่พร้อม ให้เริ่มอ่านใบงานแล้วลองเปิดอีกครั้ง "
+        'ถ้ายังไม่พบ ให้ค้นด้วย `takkub search "<คำค้น>"` ตามที่จำเป็น)'
+    )
 
 
 def _inject_v2_context(
@@ -1427,11 +1480,9 @@ def _inject_v2_context(
     """Core V2 Context Builder hook (#309 Phase 7c) —
     `_assign_dispatch`'s call site. Flag OFF (`TAKKUB_V2_CONTEXT=0`)
     short-circuits before any import, so `_assign_dispatch` stays byte-
-    identical; `task` is returned unchanged either way on any failure
-    (fail-open), including a `core.brain.facade.build_context_for_assign`
-    call that doesn't return within 300ms — a stuck/slow recall must never
-    delay a spawn, so it runs in a background thread with a hard timeout
-    rather than inline on this (the caller's) thread.
+    identical. The worker can return context inline for 300 ms. After that
+    the task is sent with a reference to its own attachment. A separate
+    deadline cancels builders that still have not completed.
 
     `retry_count` (v2-hardening C, `core.brain.escalation`) is
     `_assign_dispatch`'s own live-pane-reassign counter — plumbed straight
@@ -1450,11 +1501,6 @@ def _inject_v2_context(
 
         supports_file_read = PROVIDER_REGISTRY[effective_provider].supports_agent_file_read
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        # #452: set once this call gives up waiting, so the worker — which
-        # `wait=False` below leaves running unattended, its return value
-        # already discarded — checks in at its own heavy steps and bails
-        # early instead of continuing to burn CPU/GIL time a Qt main thread
-        # may right then be waiting on (e.g. mid pane-spawn).
         cancel_event = threading.Event()
         started = time.monotonic()
         try:
@@ -1468,22 +1514,11 @@ def _inject_v2_context(
                 cancel_event=cancel_event,
             )
             try:
-                context_block = future.result(timeout=0.3)
+                context_block = future.result(timeout=_CONTEXT_INLINE_WAIT_S)
             except concurrent.futures.TimeoutError:
-                # #1045: 64 % of assigns ended here and nothing said so. The
-                # task now carries one line, and the worker reports how long
-                # it really needed (it keeps the store index it built, so the
-                # next assign for this project starts warm).
-                context_block = _V2_CONTEXT_MISSING_NOTE
-                cancel_event.set()
                 _log_event("context_builder_timeout", role=role_name, project=project_ns)
-                future.add_done_callback(
-                    lambda _f, r=role_name, p=project_ns, t=started: _log_event(
-                        "context_builder_late",
-                        role=r,
-                        project=p,
-                        elapsed_ms=round((time.monotonic() - t) * 1000),
-                    )
+                context_block = _attach_late_context(
+                    future, cancel_event, started, project_ns, role_name
                 )
             else:
                 _log_context_gate_inefficient(role_name, project_ns)
@@ -17344,7 +17379,9 @@ class Orchestrator(
                         # Baseline moved — any prior "nothing new" dedupe
                         # value is stale.
                         ps.proactive_compact_skip_logged_bytes = -1
-                    _effective_provider = effective_provider_for(role, project=project_name)
+                    _effective_provider = _pane_provider(pane) or effective_provider_for(
+                        role, project=project_name
+                    )
                     if _effective_provider != CLAUDE:
                         if role == LEAD.name and _effective_provider == "codex":
                             from .work_discipline import lead_cached_input_threshold
@@ -18423,7 +18460,9 @@ class Orchestrator(
                         is True
                     ):
                         continue  # #1048: stopped by the time cap, not wedged
-                    provider = effective_provider_for(role, project=project_name)
+                    provider = _pane_provider(pane) or effective_provider_for(
+                        role, project=project_name
+                    )
                     try:
                         marker = session.tool_running_marker(provider)
                         stale_for = session.seconds_since_output()

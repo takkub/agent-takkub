@@ -287,7 +287,7 @@ class UserActionsMixin:
                 if provider_state.is_disabled(prov):
                     act.setText(f"{act.text()} (ปิดอยู่ใน Settings)")
                     act.setEnabled(False)
-                elif not _provider_available(prov):
+                elif _provider_available(prov) is False:
                     act.setText(f"{act.text()} (ยังไม่ได้ติดตั้ง)")
                     act.setEnabled(False)
                 act.setCheckable(True)

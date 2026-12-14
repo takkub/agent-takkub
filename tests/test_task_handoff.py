@@ -18,6 +18,8 @@ Covers the pure helper in orchestrator_text.py (`_task_handoff_pointer` /
 from __future__ import annotations
 
 import pathlib
+import re
+import threading
 from unittest.mock import patch
 
 import pytest
@@ -250,3 +252,50 @@ class TestAssignDispatchHandoff:
         new_file = orch._pane_state[ekey].last_assigned_task_file
         assert new_file and new_file != old_file
         assert short_task in pathlib.Path(new_file).read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize("provider", ["claude", "codex"])
+    def test_assign_hands_off_task_while_context_is_still_building(
+        self, orch: Orchestrator, monkeypatch: pytest.MonkeyPatch, provider: str
+    ) -> None:
+        from agent_takkub import orchestrator
+        from agent_takkub.core.brain import facade
+
+        release = threading.Event()
+        attached = threading.Event()
+        project = f"{TEST_PROJECT}-{provider}"
+        context = f"## Context (Takkub brain)\n- fact for {project}"
+
+        def build(project_name, *_args, **_kwargs):
+            assert project_name == project
+            release.wait(5)
+            return context
+
+        def log(event, **data):
+            if event == "context_builder_late" and data.get("attached") is True:
+                attached.set()
+
+        monkeypatch.setenv("TAKKUB_V2_CONTEXT", "1")
+        monkeypatch.setattr(facade, "build_context_for_assign", build)
+        monkeypatch.setattr(orchestrator, "_log_event", log)
+        monkeypatch.setattr(
+            "agent_takkub.provider_config.effective_provider_for", lambda *_a, **_kw: provider
+        )
+        try:
+            with (
+                patch.object(orch, "spawn", return_value=(True, "spawned")),
+                patch.object(orch, "_send_when_ready") as send,
+            ):
+                ok, message = orch.assign("backend", cwd="/api", task="fix bug", project=project)
+            assert ok, message
+            task_file = orch._pane_state[_exit_key(project, "backend")].last_assigned_task_file
+            assert task_file and task_file in send.call_args.args[1]
+            task = pathlib.Path(task_file).read_text(encoding="utf-8")
+            match = re.search(r'อ่าน project context ของใบงานนี้ที่ "([^"]+)"', task)
+            assert match is not None
+            attachment = pathlib.Path(match[1])
+            assert attachment.parent == pathlib.Path(task_file).parent
+            assert not attachment.exists()
+        finally:
+            release.set()
+        assert attached.wait(2)
+        assert attachment.read_text(encoding="utf-8") == context

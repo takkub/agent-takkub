@@ -617,6 +617,7 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
     whole_process_stalls: list[int] = []  # #871: duration_ms of process-wide pauses
     assigns = 0  # #1069: denominator of the context-builder timeout rate
     ctx_timeouts: Counter[str] = Counter()  # per project
+    ctx_attachments = 0
     # #884-#887: stalls next to a sleep-gap marker are the same pause.
     pause_marks = collect_pause_marks(log_path, cutoff)
     total = 0
@@ -639,6 +640,8 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
                     assigns += 1
                 elif name == "context_builder_timeout":
                     ctx_timeouts[str(rec.get("project") or "-")] += 1
+                elif name == "context_builder_late" and rec.get("attached") is True:
+                    ctx_attachments += 1
                 # #871: the watchdog itself was paused too — the process as a
                 # whole stopped (sleep / OS throttling / native GIL hold), so
                 # no thread snapshot taken on wake names a culprit. #884-#887:
@@ -721,11 +724,13 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
     ctx_rate_high = assigns >= _CTX_TIMEOUT_MIN_ASSIGNS and ctx_rate > _CTX_TIMEOUT_RATE_MAX
     if ctx_rate_high:
         details.append(
-            f"🟡 ใบงานไม่ได้ project context (builder เกิน 300 ms) {ctx_timeout_total}/{assigns}"
+            f"🟡 project context เกินเวลาแนบในใบงาน (300 ms) {ctx_timeout_total}/{assigns}"
             f" assign = {ctx_rate:.0%} (เกณฑ์ {_CTX_TIMEOUT_RATE_MAX:.0%}) — "
             + " · ".join(f"{p} ×{n}" for p, n in ctx_timeouts.most_common(3))
             + " · ดู `context_builder_late.elapsed_ms` (#1069)"
         )
+    if ctx_attachments:
+        details.append(f"project context ส่งเป็นไฟล์แนบภายหลัง {ctx_attachments} ใบงาน")
     status = "attention" if (severe or warn or ctx_rate_high) else "ok"
     summary = (
         f"{total} event / {since_hours:.0f} ชม. — "
@@ -746,6 +751,7 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
             "process_paused": len(whole_process_stalls),
             "assigns": assigns,
             "context_builder_timeouts": ctx_timeout_total,
+            "context_builder_attachments": ctx_attachments,
         },
     )
 

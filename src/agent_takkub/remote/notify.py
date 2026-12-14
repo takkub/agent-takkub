@@ -1617,7 +1617,7 @@ def _is_codex_headless(meta: dict) -> bool:
     return str(meta.get("originator") or "").strip().lower() == "codex_exec"
 
 
-_CODEX_RESOLVE_CACHE: dict[tuple[str, str, int], Path] = {}
+_CODEX_RESOLVE_CACHE: dict[tuple[str, str, str, float], Path] = {}
 
 
 def _resolve_codex_jsonl_path(
@@ -1630,7 +1630,7 @@ def _resolve_codex_jsonl_path(
     if not wanted_cwd:
         return None
     wanted_uuid = str(session_uuid or "").strip()
-    cache_key = (project_ns, wanted_cwd, wanted_uuid, int(not_before or 0.0))
+    cache_key = (project_ns, wanted_cwd, wanted_uuid, not_before)
     cached = _CODEX_RESOLVE_CACHE.get(cache_key)
     if cached is not None and cached.is_file():
         return cached
@@ -1658,6 +1658,7 @@ def _resolve_codex_jsonl_path(
                     continue
                 _CODEX_RESOLVE_CACHE[cache_key] = path
                 return path
+        return None
 
     if not root.is_dir():
         return None
@@ -2543,6 +2544,9 @@ class LeadNotifier(QObject):
             max_workers=2, thread_name_prefix="remote-tail-io"
         )
         self._tail_reads: dict[str, tuple[tuple, concurrent.futures.Future]] = {}
+        self._codex_bindings: dict[
+            str, tuple[tuple[str, str, float], concurrent.futures.Future]
+        ] = {}
         self._timer = QTimer(self)
         self._timer.setInterval(_POLL_MS)
         self._timer.timeout.connect(self._poll_all)
@@ -2606,6 +2610,19 @@ class LeadNotifier(QObject):
             else None
         )
 
+    def _resolve_codex_binding(
+        self, project_ns: str, key: tuple[str, str, float]
+    ) -> tuple[Path | None, int]:
+        provider, session_uuid, spawn_ts = key
+        path = self._resolve_jsonl(project_ns, session_uuid, provider, spawn_ts)
+        if path is None:
+            return None, 0
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return None, 0
+        return path, _tail_start_offset(path, size)
+
     def _resync(self) -> None:
         wanted = self._lead_uuids_by_project()
 
@@ -2613,8 +2630,12 @@ class LeadNotifier(QObject):
             previous = self._session_keys.get(project_ns)
             if previous is not None and previous != key:
                 self._pending_session_changes.add(project_ns)
+                self._unresolved_at.pop(project_ns, None)
         for gone in set(self._session_keys) - set(wanted):
             self._pending_session_changes.discard(gone)
+        for project_ns, (key, lookup) in list(self._codex_bindings.items()):
+            if wanted.get(project_ns) != key and (lookup.cancel() or lookup.done()):
+                del self._codex_bindings[project_ns]
         self._session_keys = dict(wanted)
 
         # drop projects that closed, or whose Lead session uuid changed
@@ -2673,9 +2694,27 @@ class LeadNotifier(QObject):
                 last_miss = self._unresolved_at.get(project_ns)
                 if last_miss is not None and now - last_miss < _UNRESOLVED_RETRY_S:
                     continue
+            if provider == "codex":
+                key = wanted[project_ns]
+                pending = self._codex_bindings.get(project_ns)
+                if pending is None:
+                    lookup = self._tail_io.submit(self._resolve_codex_binding, project_ns, key)
+                    self._codex_bindings[project_ns] = (key, lookup)
+                else:
+                    pending_key, lookup = pending
+                    if pending_key != key:
+                        continue
+                try:
+                    path, codex_offset = lookup.result(timeout=_TAIL_IO_WAIT_S)
+                except concurrent.futures.TimeoutError:
+                    continue
+                except (OSError, ValueError, RuntimeError):
+                    path, codex_offset = None, 0
+                del self._codex_bindings[project_ns]
+            else:
+                path = self._resolve_jsonl(project_ns, session_uuid, provider, spawn_ts)
             if uuidless:
                 self._uuidless_resolved_at[project_ns] = now
-            path = self._resolve_jsonl(project_ns, session_uuid, provider, spawn_ts)
             if path is None:
                 self._unresolved_at[project_ns] = now
                 continue
@@ -2702,11 +2741,14 @@ class LeadNotifier(QObject):
                     offset=offset,
                 )
             else:
-                try:
-                    size = path.stat().st_size
-                except OSError:
-                    size = 0
-                offset = _tail_start_offset(path, size)
+                if provider == "codex":
+                    offset = codex_offset
+                else:
+                    try:
+                        size = path.stat().st_size
+                    except OSError:
+                        size = 0
+                    offset = _tail_start_offset(path, size)
                 self._tails[project_ns] = _Tail(
                     path=path,
                     session_uuid=session_uuid,
@@ -3046,5 +3088,6 @@ class LeadNotifier(QObject):
         self._pending_session_changes.clear()
         self._agy_question_reads.clear()
         self._tail_reads.clear()
+        self._codex_bindings.clear()
         self._tail_io.shutdown(wait=False, cancel_futures=True)
         self._timer.stop()

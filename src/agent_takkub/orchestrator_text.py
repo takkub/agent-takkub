@@ -1468,7 +1468,7 @@ def _append_verify_fail_hint(task: str, base_role: str) -> str:
 TASK_HANDOFF_THRESHOLD = 400
 
 
-def _task_handoff_dir(project_ns: str) -> pathlib.Path:
+def _task_handoff_dir(project_ns: str, *, create: bool = True) -> pathlib.Path:
     """Return today's task-handoff directory for *project_ns*, creating it.
 
     Mirrors ``_build_transcript_path``'s ``runtime/sessions/<date>/<project>/``
@@ -1478,10 +1478,11 @@ def _task_handoff_dir(project_ns: str) -> pathlib.Path:
     enough to be unique per assign (issue #1 final-review note).
     """
     day = RUNTIME_DIR / "tasks" / project_ns / datetime.now().strftime("%Y-%m-%d")
-    try:
-        day.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        pass
+    if create:
+        try:
+            day.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
     return day
 
 

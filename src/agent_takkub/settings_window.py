@@ -3228,7 +3228,7 @@ class SettingsWindow(
         from .provider_config import CLAUDE, _provider_available
 
         provider = combo.currentData()
-        badge.setVisible(provider != CLAUDE and not _provider_available(provider))
+        badge.setVisible(provider != CLAUDE and _provider_available(provider) is False)
 
         if role == "lead":
             warn_lbl = getattr(self, "_lead_warning_lbl", None)

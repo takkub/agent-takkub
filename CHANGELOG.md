@@ -4,6 +4,15 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.3.7] - 2026-12-14
+
+### แก้ไข
+
+- ตรวจหา CLI ของ provider เบื้องหลังและใช้ provider ของ pane ที่กำลังรันใน watchdog ลด UI ค้างระหว่างค้นหา Codex บน Windows (#1103)
+- Remote Notify หา rollout ของ Codex เบื้องหลังและผูกผลกับเซสชันเดิม ป้องกันผลจากการค้นหาครั้งก่อนถูกใช้หลัง resume (#1104)
+- บันทึกผลจบของ Qt event loop และ Windows exit code ของโปรเซสเดิมเมื่อจับได้ระหว่างรีสตาร์ท ช่วยแยก COM exception ที่ถูกจัดการแล้วออกจากการออกผิดปกติ (#1105)
+- ส่งใบงานตามงบเดิม 300 ms และแนบ project context ที่สร้างเสร็จภายหลังเป็นไฟล์เฉพาะใบงาน (#1106)
+
 ## [v2.3.6] - 2026-12-14
 
 ### แก้ไข

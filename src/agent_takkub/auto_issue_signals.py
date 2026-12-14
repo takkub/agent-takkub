@@ -208,11 +208,12 @@ RULES: tuple[SignalRule, ...] = (
         key="context_builder_timeout",
         event="context_builder_timeout",
         min_count=30,
-        title="ใบงานส่วนใหญ่ไม่ได้ project context (builder ไม่ทัน)",
+        title="ตัวสร้าง project context เกินเวลาแนบในใบงานซ้ำ ๆ",
         why=(
             "#1045: 121 จาก 190 assign ใน 2 วันหมดเวลา 300 ms แล้วทิ้ง context เงียบๆ — "
             "หลังแก้ (เก็บ index ของ store) ควรเหลือแค่ใบแรกของแต่ละโปรเจค; "
-            "30 ครั้งใน 6 ชม. คือกลับมาช้าอีก ดู `context_builder_late.elapsed_ms`"
+            "30 ครั้งใน 6 ชม. คือกลับมาช้าอีก ดู `context_builder_late.elapsed_ms` "
+            "และ `attached` ว่า worker ส่ง context เป็นไฟล์แนบตามมาหรือไม่"
         ),
     ),
     SignalRule(

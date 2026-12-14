@@ -51,7 +51,7 @@ class ClaudeCliAdapter:
         # genuinely missing the spawn fails far louder elsewhere).
         from agent_takkub.provider_config import _provider_available
 
-        return _provider_available(_PROVIDER_ID)
+        return bool(_provider_available(_PROVIDER_ID))
 
     def build_plan(
         self,

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
-from PyQt6.QtCore import QCoreApplication, QObject, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QObject, QTimer, pyqtSignal
 
 from agent_takkub import gemini_helper
 from agent_takkub.remote import config as remote_config
@@ -2164,6 +2164,44 @@ class TestCodexRemoteHistory:
             notify_mod._resolve_codex_jsonl_path("proj", "codex-resumed", not_before=time.time())
             == path
         )
+
+    def test_slow_codex_lookup_does_not_block_qt_or_bind_after_resume(self, monkeypatch, qapp):
+        path = self._write("codex-fresh", [])
+        resumed = self._write_archived("codex-resumed")
+        orch = _FakeOrch()
+        orch.set_lead("proj", None, provider="codex")
+        pane = orch._panes_by_project["proj"]["lead"]
+        pane.model.spawn_ts = time.time()
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_cwd(_project):
+            started.set()
+            release.wait(5)
+            return str(self.cwd)
+
+        monkeypatch.setattr("agent_takkub.config.lead_cwd", slow_cwd)
+        monkeypatch.setattr(notify_mod, "_TAIL_IO_WAIT_S", 0.0)
+        broadcaster = _FakeBroadcaster()
+        notifier = LeadNotifier(orch, broadcaster)
+        try:
+            assert started.wait(2)
+            qt_tick = []
+            QTimer.singleShot(0, lambda: qt_tick.append(True))
+            qapp.processEvents()
+            assert qt_tick == [True] and "proj" not in notifier._tails
+            old_lookup = notifier._codex_bindings["proj"][1]
+            orch._pane_state["proj::lead"].session_uuid = "codex-resumed"
+            notifier._resync()
+            release.set()
+            assert old_lookup.result(timeout=2)[0] == path
+            monkeypatch.setattr(notify_mod, "_TAIL_IO_WAIT_S", 2.0)
+            notifier._resync()
+            assert notifier._tails["proj"].path == resumed
+            assert broadcaster.events == [("session_changed", {"provider": "codex"}, "proj")]
+        finally:
+            release.set()
+            notifier.stop()
 
     def test_wrong_cwd_is_never_selected(self):
         path = self._write("other-cwd", [])

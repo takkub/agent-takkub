@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 # config.py is a pure-leaf module (stdlib only, no agent_takkub imports), so
@@ -41,6 +42,7 @@ try:
     _BOOT_LOG_FH = _BOOT_LOG.open("a", encoding="utf-8", buffering=1)
     faulthandler.enable(_BOOT_LOG_FH)
     _BOOT_LOG_FH.write(f"\n--- boot {os.getpid()} ---\n")
+    _BOOT_LOG_FH.write(f"[lifecycle] started at {datetime.now(UTC).isoformat()}\n")
 except Exception:
     _BOOT_LOG_FH = None
 
@@ -52,6 +54,27 @@ def _boot_log(msg: str) -> None:
             _BOOT_LOG_FH.flush()
         except Exception:
             pass
+
+
+def _run_desktop_event_loop(app) -> int:
+    # Windows faulthandler can print a first-chance COM exception even if
+    # native code handles it. Keep the normal Qt return in the same log so
+    # the dump can be correlated with this PID's actual lifecycle.
+    code = app.exec()
+    stamp = datetime.now(UTC).isoformat()
+    _boot_log(f"[lifecycle] Qt event loop returned {code} pid={os.getpid()} at {stamp}")
+    return code
+
+
+def _record_windows_predecessor_exit(pid: int) -> None:
+    import psutil
+
+    try:
+        code = psutil.Process(pid).wait(timeout=15)
+    except (psutil.Error, OSError):
+        code = None
+    result = f"0x{int(code) & 0xFFFFFFFF:08x}" if code is not None else "unavailable"
+    _boot_log(f"[lifecycle] Windows predecessor pid={pid} exit={result}")
 
 
 # #631: interpreter-exit control flow, never a cockpit bug. A Ctrl+C in the
@@ -1120,9 +1143,11 @@ def _boot_main_window() -> MainWindow:
     provider never blocks the cockpit itself from opening; only that
     provider's row reports the failure.
     """
+    from . import provider_config
     from .boot_flow_window import boot_update_enabled, run_boot_flow_gate
     from .orchestrator_text import boot_phase
 
+    provider_config.start_background_provider_discovery()
     boot_phase("gate_start", wizard=boot_update_enabled())
     if not boot_update_enabled():
         # No provider-update/migration wizard to piggyback a progress surface
@@ -1406,9 +1431,14 @@ def main(argv: list[str] | None = None) -> int:
         # exiting (WebEngine teardown takes seconds) — wait for it to release
         # the lock instead of racing into auto-kill / the "already running"
         # dialog. Falls through to the normal path only if the wait times out.
-        if os.environ.pop("TAKKUB_RESTART_SUCCESSOR", None) == "1" and _wait_predecessor_exit(
-            _instance_lock
-        ):
+        restart_successor = os.environ.pop("TAKKUB_RESTART_SUCCESSOR", None) == "1"
+        if restart_successor and sys.platform == "win32":
+            lock_known, predecessor_pid, _, _ = _instance_lock.getLockInfo()
+            if lock_known and predecessor_pid > 0:
+                from . import bg_pool
+
+                bg_pool.submit(_record_windows_predecessor_exit, predecessor_pid)
+        if restart_successor and _wait_predecessor_exit(_instance_lock):
             _boot_log("[single-instance] restart successor — predecessor exited, lock acquired")
             w = _boot_main_window()
             boot_phase("main_window_built", restart_successor=True)
@@ -1420,7 +1450,7 @@ def main(argv: list[str] | None = None) -> int:
             _start_deadman_watchdog(w)
             w.show()
             boot_phase("window_shown", restart_successor=True)
-            return app.exec()
+            return _run_desktop_event_loop(app)
 
         # Before attempting auto-kill, probe whether the existing instance is
         # actually alive and listening on its port. If alive, refuse duplicate boot
@@ -1590,7 +1620,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     w.show()
     boot_phase("window_shown")
-    return app.exec()
+    return _run_desktop_event_loop(app)
 
 
 if __name__ == "__main__":

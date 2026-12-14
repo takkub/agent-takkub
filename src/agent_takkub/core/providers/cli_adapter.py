@@ -43,7 +43,7 @@ class CliProviderAdapter:
     def is_available(self) -> bool:
         from agent_takkub.provider_config import _provider_available
 
-        return _provider_available(self._provider_id)
+        return bool(_provider_available(self._provider_id))
 
     def build_plan(
         self,

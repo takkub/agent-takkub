@@ -35,8 +35,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Iterable
+from concurrent.futures import Future
 from pathlib import Path
 
 from .config import SETTINGS_HOME as _BASE_DIR
@@ -383,6 +385,16 @@ def _provider_from_role_models(key: str, project: str | None = None) -> str:
 # read, not a PATH walk, so it doesn't need the cache the CLI probe does.
 _PROVIDER_AVAILABLE_TTL_S = 15.0
 _provider_cli_installed_cache: dict[str, tuple[float, bool]] = {}
+_provider_discovery_ui = False
+_provider_discovery_pending: dict[str, Future] = {}
+
+
+def start_background_provider_discovery() -> None:
+    """Prime discovery for the desktop; its main thread only reads the cache."""
+    global _provider_discovery_ui
+    _provider_discovery_ui = True
+    for provider in PROVIDER_RING:
+        _provider_cli_installed(provider)
 
 
 def reset_provider_available_cache() -> None:
@@ -391,10 +403,13 @@ def reset_provider_available_cache() -> None:
     module-global cache (production code relies on the TTL expiring on its
     own and never needs to call this)."""
     _provider_cli_installed_cache.clear()
+    for future in _provider_discovery_pending.values():
+        future.cancel()
+    _provider_discovery_pending.clear()
 
 
-def _provider_available(provider: str) -> bool:
-    """True iff `provider` can actually run right now.
+def _provider_available(provider: str) -> bool | None:
+    """True iff `provider` can run, or None while desktop discovery is cold.
 
     Two ways a provider becomes unusable:
       1. Toggled off in Settings → Providers & Roles (`disabled-providers.json`).
@@ -433,15 +448,42 @@ def _provider_available(provider: str) -> bool:
     except Exception:
         pass
 
-    # (2) CLI actually installed — this probe IS TTL-cached.
+    return _provider_cli_installed(provider)
+
+
+def _provider_cli_installed(provider: str) -> bool | None:
+    """Refresh stale desktop results without waiting for a filesystem probe."""
     now = time.monotonic()
+    on_desktop_thread = (
+        _provider_discovery_ui and threading.current_thread() is threading.main_thread()
+    )
+    if on_desktop_thread:
+        pending = _provider_discovery_pending.get(provider)
+        if pending is not None and pending.done():
+            del _provider_discovery_pending[provider]
+            if not pending.cancelled():
+                result = pending.result()
+                if result[0] >= _provider_cli_installed_cache.get(provider, (0.0, False))[0]:
+                    _provider_cli_installed_cache[provider] = result
     cached = _provider_cli_installed_cache.get(provider)
     if cached is not None and now - cached[0] < _PROVIDER_AVAILABLE_TTL_S:
         return cached[1]
 
+    if on_desktop_thread:
+        if provider not in _provider_discovery_pending:
+            from . import bg_pool
+
+            _provider_discovery_pending[provider] = bg_pool.submit(_probe_cli_installed, provider)
+        return cached[1] if cached is not None else None
+
+    result = _probe_cli_installed(provider)
+    _provider_cli_installed_cache[provider] = result
+    return result[1]
+
+
+def _probe_cli_installed(provider: str) -> tuple[float, bool]:
     result = _provider_cli_installed_uncached(provider)
-    _provider_cli_installed_cache[provider] = (now, result)
-    return result
+    return time.monotonic(), result
 
 
 def _provider_cli_installed_uncached(provider: str) -> bool:
@@ -663,7 +705,12 @@ def effective_provider_for(role: str, project: str | None = None) -> str:
         # claude spawns claude and fails visibly if claude is broken, rather
         # than being quietly moved onto a CLI the user did not choose.
         return CLAUDE
-    if not _provider_available(desired):
+    available = _provider_available(desired)
+    if available is None:
+        # A cold cache does not establish that the configured CLI is missing.
+        # The native launch path still checks its executable before spawning.
+        return desired
+    if not available:
         # #639: was `return CLAUDE` unconditionally. Pick the next AVAILABLE
         # provider on the ring instead; `or desired` keeps the configured
         # provider (and a loud spawn failure) when nothing qualifies — never
@@ -735,9 +782,11 @@ def provider_unavailable_substitution_info(
     """
     stripped = re.sub(r"#\d+$", "", role or "")
     desired = provider_for(stripped, project)
-    if desired == CLAUDE or (
-        _provider_available(desired)
-        and (stripped.lower().strip() == "lead" or not _configured_unusable(desired))
+    if desired == CLAUDE:
+        return None
+    available = _provider_available(desired)
+    if available is None or (
+        available and (stripped.lower().strip() == "lead" or not _configured_unusable(desired))
     ):
         return None
     substitute = pick_substitute_provider({desired}, after=desired)
@@ -815,7 +864,7 @@ def assign_provider_override_error(
             f"--provider '{normalized}' is not a known provider "
             f"(valid: {', '.join(sorted(VALID_PROVIDERS))})"
         )
-    if not _provider_available(normalized):
+    if _provider_available(normalized) is False:
         return (
             f"--provider '{normalized}' is not available right now (disabled in "
             "Settings → Providers & Roles, or its CLI isn't installed) — this "

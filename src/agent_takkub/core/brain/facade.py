@@ -167,10 +167,8 @@ def build_context_for_assign(
     own comment in orchestrator.py); this function itself is plain sync so
     it stays trivially unit-testable without a thread pool in the loop.
 
-    `cancel_event` (#452): the caller sets this once its own `future.result
-    (timeout=...)` has already given up on this call — its return value is
-    discarded either way, so every heavy step below checks it and bails
-    early rather than keep burning CPU/GIL time behind the caller's back.
+    `cancel_event` (#452): the caller sets this after the attachment deadline.
+    Heavy steps check it so abandoned work releases the worker as soon as possible.
     `None` (every caller before #452) reproduces the exact prior behaviour.
 
     Closeout #C (`context_gate.py`) sits in front of the assembly below:
