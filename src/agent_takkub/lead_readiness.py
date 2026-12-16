@@ -112,7 +112,7 @@ def _policy_block(facts: dict, *, embedded: bool = False) -> str:
         else "Before substantive work, run `takkub context read`. "
         "Repeat after resume, compaction, failover or policy changes.\n"
     )
-    if facts["project"] == PM_PROJECT or facts.get("project_config", {}).get("kind") == PM_KIND:
+    if facts.get("project") == PM_PROJECT or facts.get("project_config", {}).get("kind") == PM_KIND:
         rule = (
             "PM: carry out the owner's explicit requests directly within the target project's "
             "rules and the session's tool permissions. Open requested GitHub issues yourself "

@@ -34,6 +34,11 @@ def stop_timers_after(monkeypatch, cls: type, *timer_attrs: str) -> Callable[[],
 
     def _finalize() -> None:
         for obj in instances:
+            # A file event still queued from macOS FSEvents/kqueue would re-arm the
+            # debounce timer between the stop below and conftest's leak check.
+            watcher = getattr(obj, "_watcher", None)
+            if watcher is not None:
+                watcher.blockSignals(True)
             for attr in timer_attrs:
                 target = getattr(obj, attr, None)
                 if target is None:
