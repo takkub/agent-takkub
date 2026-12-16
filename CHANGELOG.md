@@ -6,6 +6,10 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [v2.3.8] - 2026-12-16
 
+### เพิ่ม
+
+- ทุกโปรเจคได้ skill `security-iron-rules-build-and-deploy` ติดมากับโปรแกรม เป็นกฎตรวจความปลอดภัยก่อน deploy/release และตอนเริ่มระบบใหม่ ถ้ามี skill ชื่อเดียวกันของตัวเองอยู่แล้วจะไม่ถูกทับ
+
 ### แก้ไข
 
 - Lead ที่ใช้ Codex, Gemini, OpenCode หรือ Cursor ได้รับกติกา cockpit ครบเมื่อเปิดโปรเจคจาก dev checkout เดิมขั้นส่งกติกาถูกข้ามเงียบๆ ทำให้คำสั่งอย่าง `takkub ma` ถูกตอบเป็นคำทักทาย และถ้าสร้างกติกาไม่ได้จะมี `lead_policy_degraded` ใน log

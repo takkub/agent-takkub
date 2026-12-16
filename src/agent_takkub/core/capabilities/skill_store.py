@@ -92,7 +92,11 @@ def ensure_shipped_skill_surface() -> list[str]:
 # cockpit has no other way to put a bundled skill in front of a project pane.
 # Opt-out per project via `skills_exclude`. Keep this list short: each entry
 # costs one skill-catalog line in every pane.
-GLOBAL_SHIPPED_SKILLS: tuple[str, ...] = ("security-audit", "real-user-ux-qa")
+GLOBAL_SHIPPED_SKILLS: tuple[str, ...] = (
+    "security-audit",
+    "real-user-ux-qa",
+    "security-iron-rules-build-and-deploy",
+)
 
 # Written last into a seeded copy; holds the content hash it was seeded from.
 # A same-named global skill WITHOUT this marker is the user's own — never touched.

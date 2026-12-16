@@ -125,6 +125,25 @@ def test_seed_refreshes_own_copy_when_shipped_changes(
     assert not (dst / "HUNTING.md").exists()
 
 
+def test_every_shipped_skill_reaches_a_fresh_machines_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The real bundled files, seeded and linked as on a first install."""
+    from agent_takkub import skill_scan
+
+    monkeypatch.setattr(config_mod, "GLOBAL_SKILLS_HOME", tmp_path / "global")
+    monkeypatch.setattr(config_mod, "project_skill_excludes", lambda _ns: set())
+    project = tmp_path / "proj"
+    project.mkdir()
+
+    assert skill_store.seed_global_shipped_skills() == []
+    errors = skill_scan._ensure_project_skill_links_full(project, "p", tmp_path / "none", copy=True)
+    assert errors == []
+    for name in skill_store.GLOBAL_SHIPPED_SKILLS:
+        text = (project / ".claude" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        assert f"\nname: {name}\n" in text and "\ndescription: " in text
+
+
 def test_seed_never_touches_users_own_same_named_skill(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
