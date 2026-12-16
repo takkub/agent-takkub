@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout,
 
 from . import cockpit_theme, usage_shared
 from .auto_resume import CONFIRM_UTILIZATION_PCT as _AUTO_CONTINUE_HINT_PCT
-from .provider_usage import ProviderUsage
+from .provider_usage import ProviderUsage, split_visible
 
 _BAR_HEIGHT = 6
 _BAR_LABEL_WIDTH = 24
@@ -484,6 +484,7 @@ def _add_body(lay: QVBoxLayout, u: ProviderUsage, now: datetime, parent: QWidget
 
 def popup_model(usages: list[ProviderUsage], now: datetime) -> dict:
     """Everything the detail popup shows, as plain data (web chrome)."""
+    usages, hidden = split_visible(usages)
     zones = []
     for provider, rows in _group_by_provider(usages):
         single = len(rows) == 1 and not rows[0].account
@@ -502,7 +503,11 @@ def popup_model(usages: list[ProviderUsage], now: datetime) -> dict:
             {"title": PROVIDER_LABELS.get(provider, provider), "side": side, "accounts": accounts}
         )
     enabled = usage_shared.auto_fetch_enabled()
-    return {"zones": zones, "auto": enabled, "status": autofetch_status_line(usages, now, enabled)}
+    status = autofetch_status_line(usages, now, enabled)
+    if hidden:
+        names = ", ".join(PROVIDER_LABELS.get(p, p) for p in hidden)
+        status = " · ".join(b for b in (status, f"ซ่อน {names} (ปิดไว้หรือไม่มีข้อมูลโควตา)") if b)
+    return {"zones": zones, "auto": enabled, "status": status}
 
 
 def _group_by_provider(usages: list[ProviderUsage]) -> list[tuple[str, list[ProviderUsage]]]:
@@ -610,6 +615,7 @@ class _ProviderDetailPopup(QWidget):
     def __init__(self, usages: list[ProviderUsage], anchor: QWidget) -> None:
         super().__init__(anchor.window(), Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         now = datetime.now(tz=UTC)
+        usages, _hidden = split_visible(usages)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         frame = QFrame(self)

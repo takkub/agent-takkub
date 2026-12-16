@@ -671,6 +671,20 @@ def pick_substitute_provider(exclude: Iterable[str], after: str | None = None) -
     return None
 
 
+def configured_providers(project: str | None = None) -> set[str] | None:
+    """CLIs the user's own settings map to some position (#1110), or ``None``
+    when they never mapped anything — then every enabled CLI is fair game, as
+    on a fresh install. Forced slots (codex/gemini/opencode/cursor as the role
+    NAME) exist on every machine and say nothing about the user's choice."""
+    mapping = load_providers(project)
+    if not mapping and not load_providers(None):
+        return None
+    from .roles import all_role_names
+
+    roles = (set(all_role_names()) | set(mapping)) - FORCED_ROLES - {"shell"}
+    return {provider_for(role, project) for role in roles}
+
+
 def effective_provider_for(role: str, project: str | None = None) -> str:
     """Resolve which CLI will *actually* back the role this spawn.
 

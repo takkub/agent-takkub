@@ -30,7 +30,13 @@ def _session(lines):
 
 def test_codex_bootstrap_failure_reroutes_the_task() -> None:
     fake = _self("claude")
-    ps = SimpleNamespace(last_assigned_task="do the thing")
+    ps = SimpleNamespace(last_assigned_task="do the thing", auto_respawn_attempts=0)
+    # #1110: the first failure retries the CLI the user chose
+    assert not SpawnEngineMixin._maybe_reroute_bootstrap_failure(
+        fake, "ai", "devops", ps, "codex", _session(_SCREEN)
+    )
+    fake._reroute_pane_to_provider.assert_not_called()
+    ps.auto_respawn_attempts = 1
     rerouted = SpawnEngineMixin._maybe_reroute_bootstrap_failure(
         fake, "ai", "devops", ps, "codex", _session(_SCREEN)
     )
@@ -41,8 +47,8 @@ def test_codex_bootstrap_failure_reroutes_the_task() -> None:
 
 
 def test_no_reroute_without_a_task_or_marker_or_target() -> None:
-    ps = SimpleNamespace(last_assigned_task="x")
-    idle = SimpleNamespace(last_assigned_task="")
+    ps = SimpleNamespace(last_assigned_task="x", auto_respawn_attempts=1)
+    idle = SimpleNamespace(last_assigned_task="", auto_respawn_attempts=1)
     fake = _self("claude")
     assert not SpawnEngineMixin._maybe_reroute_bootstrap_failure(
         fake, "ai", "devops", idle, "codex", _session(_SCREEN)

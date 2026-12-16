@@ -19,6 +19,8 @@ from pathlib import Path
 
 PM_PROJECT = "PM"
 PM_KIND = "pm"
+PM_DESCRIPTION = "PM — ดูภาพรวมและทำงานตามคำสั่งเจ้าของ"
+_LEGACY_DESCRIPTION = "PM — ภาพรวมทุกโปรเจค (อ่านอย่างเดียว)"
 
 
 def pm_dir() -> Path:
@@ -77,21 +79,13 @@ def ensure_pm_project() -> str:
     projects = data.setdefault("projects", {})
     entry = projects.get(PM_PROJECT)
     want_paths = {"main": folder.as_posix()}
-    if (
-        isinstance(entry, dict)
-        and entry.get("kind") == PM_KIND
-        and entry.get("paths") == want_paths
-    ):
+    updated = dict(entry) if isinstance(entry, dict) else {}
+    if updated.get("description") in (None, _LEGACY_DESCRIPTION):
+        updated["description"] = PM_DESCRIPTION
+    updated.update(paths=want_paths, kind=PM_KIND)
+    if updated == entry:
         return PM_PROJECT
-    entry = dict(entry) if isinstance(entry, dict) else {}
-    entry.update(
-        {
-            "description": "PM — ภาพรวมทุกโปรเจค (อ่านอย่างเดียว)",
-            "paths": want_paths,
-            "kind": PM_KIND,
-        }
-    )
-    projects[PM_PROJECT] = entry
+    projects[PM_PROJECT] = updated
     if not config.save_projects_json(data):
         raise RuntimeError("บันทึกโปรเจค PM ไม่ได้ (project store อ่าน/เขียนไม่ได้)")
     return PM_PROJECT

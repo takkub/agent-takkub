@@ -3243,6 +3243,11 @@ class LeadInboxMixin:
             f"ใหม่เฉพาะตอนที่ยืนยันแล้วว่าไม่ถึงมือจริง"
         )
         self._notify_lead(project_ns, msg, kind="delivery-uncertain")
+        # #1108: the next `takkub send` into this pane must not raise the same
+        # doubt about the same delivery again.
+        delivery_id = getattr(self, "_last_delivery_ids", {}).get((project_ns, role_name))
+        if delivery_id:
+            self.__dict__.setdefault("_uncertain_alerted", set()).add(delivery_id)
         _log_event("delivery_uncertain_warned", role=role_name, project=project_ns)
 
     def _warn_lead_delivery_composer_stuck(self, role_name: str, project: str | None) -> None:

@@ -101,6 +101,8 @@ def _policy_block(facts: dict, *, embedded: bool = False) -> str:
     """*embedded*: the copy written into a system prompt that already carries
     the whole policy — telling that Lead to run a read first would cost it a
     round for text it is looking at (#1028)."""
+    from .pm_project import PM_KIND, PM_PROJECT
+
     policy = facts["team"]
     bootstrap = (
         "This system prompt carries the complete policy; readiness is recorded at spawn "
@@ -110,10 +112,12 @@ def _policy_block(facts: dict, *, embedded: bool = False) -> str:
         else "Before substantive work, run `takkub context read`. "
         "Repeat after resume, compaction, failover or policy changes.\n"
     )
-    if facts.get("project_config", {}).get("kind") == "pm":
+    if facts["project"] == PM_PROJECT or facts.get("project_config", {}).get("kind") == PM_KIND:
         rule = (
-            "PM: read-only across every project. No team — takkub assign/send/close are refused. "
-            "Answer from `takkub pm summary/projects/backlog` and the files they point to."
+            "PM: carry out the owner's explicit requests directly within the target project's "
+            "rules and the session's tool permissions. Open requested GitHub issues yourself "
+            "and verify their URLs. Use `takkub pm send` only when the owner asks to hand off "
+            "work to a project Lead. For status questions use `takkub pm summary/projects/backlog`."
         )
     elif policy["preset"] == "auto":
         rule = "Run takkub team suggest for this task; explain and honor the routing/size decision."

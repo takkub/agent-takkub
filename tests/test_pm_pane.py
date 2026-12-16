@@ -119,10 +119,19 @@ def test_pm_project_is_registered_once_under_runtime(runtime: Path, monkeypatch)
     assert pm_project.ensure_pm_project() == "PM"
     entry = store["projects"]["PM"]
     assert entry["kind"] == "pm" and entry["paths"]["main"] == (runtime / "pm").as_posix()
+    assert entry["description"] == pm_project.PM_DESCRIPTION
     assert (runtime / "pm").is_dir()
     pm_project.ensure_pm_project()
     assert len(saves) == 1  # idempotent
     assert pm_project.is_pm_project("PM") and not pm_project.is_pm_project("alpha")
+
+    entry.update(description="PM — ภาพรวมทุกโปรเจค (อ่านอย่างเดียว)", lead_provider="codex")
+    pm_project.ensure_pm_project()
+    assert store["projects"]["PM"]["description"] == pm_project.PM_DESCRIPTION
+    assert store["projects"]["PM"]["lead_provider"] == "codex"
+    store["projects"]["PM"]["description"] = "My project manager"
+    pm_project.ensure_pm_project()
+    assert len(saves) == 2  # preserve custom descriptions
 
 
 def test_pm_tab_has_no_team() -> None:
@@ -137,6 +146,8 @@ def test_pm_lead_gets_the_pm_role_not_the_lead_playbook() -> None:
     text = lead_context._build_lead_context_text("PM")
     assert text is not None and "PM — project manager" in text
     assert "takkub pm summary" in text and "<runtime>" not in text
+    assert 'takkub issue new "<หัวข้อ>" --body-file <path>' in text
+    assert "ส่งงานเมื่อเจ้าของให้ Lead ทำ" in text
     assert "team conventions" not in text
 
 
@@ -145,6 +156,7 @@ def test_pm_readiness_hashes_only_the_pm_doc(tmp_path: Path) -> None:
 
     _rev, documents, facts = lead_readiness._sources("PM", str(tmp_path))
     assert [Path(p).name for p in documents] == ["role.md"]
-    assert "PM: read-only" in lead_readiness._policy_block(
-        {**facts, "project_config": {"kind": "pm"}}
-    )
+    policy = lead_readiness._policy_block(facts)
+    assert "Open requested GitHub issues yourself" in policy
+    assert "Use `takkub pm send` only when the owner asks to hand off" in policy
+    assert "PM: read-only" not in policy

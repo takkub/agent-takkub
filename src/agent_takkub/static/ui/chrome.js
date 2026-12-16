@@ -358,8 +358,13 @@
     // the old SYS/CPU/RAM chip is the label itself; short form when there is no room
     var sys = (window.innerWidth >= 1500 && b.perf) ? b.perf : (b.health === 'warn' ? 'ระบบหนัก' : 'ระบบปกติ');
     var tasksOn = tasksVisible();
+    // always outside: the version, which turns into a filled button when a newer one exists
+    var us = b.updateState, up = '';
+    if (us && us.kind === 'busy') up = '<button class="b s" disabled>' + I('down', 12) + 'กำลังอัปเดต…</button>';
+    else if (us) up = '<button class="b s p" data-act="sysAction" data-id="update" title="มีเวอร์ชันใหม่ (ตอนนี้ v' + esc(b.version) + ') — คลิกเพื่ออัปเดต">' + I('down', 12) + (/^v/.test(us.to) ? 'อัปเดตเป็น ' + esc(us.to) : 'มีอัปเดตใหม่') + '</button>';
+    else if (b.version && !b.localEdits) up = '<button class="b s g" data-act="sysAction" data-id="update" style="padding:0 6px" title="เวอร์ชันที่ใช้อยู่ — คลิกเพื่อตรวจหาอัปเดต">v' + esc(b.version) + '</button>';
     put('foot',
-      '<button class="b s g" data-act="sysMenu" style="padding:0 6px" title="สถานะระบบ"><span class="dt ' + dot + '"></span>' + esc(sys) + I('down', 12) + '</button>' + usageBtn + over + '<span class="sp"></span>' + le +
+      '<button class="b s g" data-act="sysMenu" style="padding:0 6px" title="สถานะระบบ"><span class="dt ' + dot + '"></span>' + esc(sys) + I('down', 12) + '</button>' + usageBtn + over + '<span class="sp"></span>' + le + up +
       '<button class="b s g ib" data-act="shell" aria-label="เปิด Shell pane" title="เปิด Shell pane">' + ico('term', 'teal', 15) + '</button>' +
       '<button class="b s g ib" data-act="tasksBtn" aria-pressed="' + tasksOn + '" aria-label="แผง Tasks" title="แผง Tasks (Ctrl+Shift+T)">' + ico('list', 'violet', 15) + '</button>' +
       '<button class="b s g ib" data-act="doctor" data-anchor="doctor" aria-label="Doctor" title="Doctor — ตรวจความพร้อมของ cockpit">' + ico('pulse', 'green', 15) + '</button>' +
@@ -481,6 +486,22 @@
   window.focusComposer = function () { $('ta').focus(); };
   window.clearDraft = function () { $('ta').value = ''; fit(); };
   window.keepDraft = function () { $('ta').focus(); };
+  // #1109: the first key after a keyboard-language switch can vanish before it
+  // reaches the page. Qt arms on the switch, then asks here whether that key
+  // produced any input; if it did not, the character is put in.
+  var taSeq = 0;
+  window.composerSeq = function () { return document.activeElement === $('ta') ? taSeq : -1; };
+  window.composerRecover = function (seq, text) {
+    requestAnimationFrame(function () {
+      setTimeout(function () {
+        var ta = $('ta');
+        if (seq !== taSeq || document.activeElement !== ta) return;
+        ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+        taSeq++; fit();
+        send('composerKeyRecovered', {});
+      }, 0);
+    });
+  };
   // a file is being dragged over the composer (the drop itself is handled in Qt)
   window.dropHint = function (on) { $('comp').classList.toggle('drop', !!on); };
 
@@ -594,7 +615,8 @@
     if (e.target.id === 'palq' && U.pal) { U.pal.q = e.target.value; U.pal.focused = true; cache.pop = ''; var v = e.target.value; renderPop(); var q = $('palq'); q.focus(); q.setSelectionRange(v.length, v.length); requestAnimationFrame(reportSlot); }
   });
   var ta = $('ta');
-  ta.addEventListener('input', fit);
+  ta.addEventListener('input', function () { taSeq++; fit(); });
+  ta.addEventListener('compositionstart', function () { taSeq++; });
   ta.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendText(); }
   });

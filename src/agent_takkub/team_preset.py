@@ -620,7 +620,7 @@ def can_spawn(role: str, project: str | None = None) -> tuple[bool, str]:
 
     base = role.split("#", 1)[0].strip().lower()
     if base not in ("lead", "shell") and is_pm_project(project):
-        # The PM tab oversees every project read-only; it has no team.
+        # The PM tab works across projects and has no team of its own.
         return False, (
             'แท็บ PM ไม่มีทีม — สั่งงานผ่าน Lead ของโปรเจคนั้น: takkub pm send --project <ชื่อ> "<งาน>"'
         )

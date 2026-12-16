@@ -807,6 +807,10 @@ STALE_MARKER_TRANSCRIPT_SLACK_S = 30.0
 # STALE_MARKER_COOLDOWN_S (10 min of a genuinely wedged pane must still page).
 WATCHDOG_LIVENESS_FRESH_S = 120.0
 
+# (#1111) How many 5 s waits a message left for a not-yet-open role gives the
+# pane's own task to land before it goes out anyway (~2 minutes).
+_QUEUED_FLUSH_MAX_ATTEMPTS = 24
+
 # (#343) A pane stuck in the unrecognised-and-quiet state across multiple
 # STALE_MARKER_COOLDOWN_S windows in a row is no longer "one routine 🟡 sweep
 # line" — the real episode this was written for ran ~9h/106 occurrences with
@@ -3940,15 +3944,19 @@ class Orchestrator(
                 result = (result[0], f"{result[1]} → pane: {resolved_pane_name}")
         return result
 
+    def _role_last_closed_ts(self, project_ns: str, role_name: str) -> float:
+        """When this role's pane last closed in this cockpit run (0 = never)."""
+        return float(getattr(self, "_role_closed_ts", {}).get(_exit_key(project_ns, role_name), 0))
+
     def _queued_no_pane_notice(self, project_ns: str, role_name: str) -> str:
-        """#473: if `role_name` already has `takkub send` messages queued
-        from a PREVIOUS pane generation (it was closed when they were sent —
-        see `_queue_message_for_unspawned_role`), this fresh `assign()` will
-        cause them to be delivered into the new pane too, marked stale (see
-        `_flush_queued_no_pane_messages`). Surface that to Lead's own stdout
-        at assign time instead of silently, so Lead can `takkub messages
-        --role <r>` and clear/ignore them before they arrive alongside the
-        new task.
+        """#473: tell Lead, in the assign reply, what happens to `takkub send`
+        messages queued while `role_name` had no pane
+        (`_queue_message_for_unspawned_role`).
+
+        #1111: one queued AFTER the role's last pane closed is a handoff for
+        the task being assigned now — `send` promised it would be delivered,
+        so `_flush_queued_no_pane_messages` delivers it as background for that
+        task. Only one older than that close (#851) is dropped here.
 
         #615: this used to only ever READ the expired bucket, so the same
         "will be dropped" warning re-printed on every subsequent assign —
@@ -3985,10 +3993,13 @@ class Orchestrator(
         if not pending and not expired and not superseded:
             return ""
         note = ""
-        if pending:
-            # #851: queued before this assign = an earlier task's message;
-            # retire now instead of replaying it into the new pane.
-            for rec in pending:
+        closed_ts = self._role_last_closed_ts(project_ns, role_name)
+        stale = [rec for rec in pending if rec.get("ts", 0) < closed_ts]
+        kept = len(pending) - len(stale)
+        if stale:
+            # #851: an earlier task's message — retire it now instead of
+            # replaying it into the new pane.
+            for rec in stale:
                 role_messages.mark_abandoned(
                     RUNTIME_DIR, project_ns, rec.get("id", ""), "dropped_stale_task_boundary"
                 )
@@ -3996,11 +4007,16 @@ class Orchestrator(
                 "send_queued_no_pane_dropped_stale",
                 project=project_ns,
                 role=role_name,
-                count=len(pending),
+                count=len(stale),
             )
             note = (
-                f"ℹ️ ยกเลิก {len(pending)} message ที่ค้างจากงานก่อนของ '{role_name}' "
+                f"ℹ️ ยกเลิก {len(stale)} message ที่ค้างจากงานก่อนของ '{role_name}' "
                 f"(ไม่ส่งให้ pane ใหม่) — ดูได้ที่ `takkub messages --role {role_name}`"
+            )
+        if kept:
+            note += ("\n" if note else "") + (
+                f"📨 จะส่ง {kept} message ที่ฝากไว้ให้ '{role_name}' พร้อมงานนี้ "
+                f"(ไม่ต้องการ: `takkub messages --role {role_name} --drop`)"
             )
         if superseded:
             note += ("\n" if note else "") + (
@@ -6502,7 +6518,34 @@ class Orchestrator(
             f'as soon as it spawns (`takkub assign --role {to_role} "<task>"` to open it now)'
         )
 
-    def _flush_queued_no_pane_messages(self, project_ns: str, role_name: str) -> None:
+    def _delivery_state_for(self, project_ns: str, role_name: str) -> DeliveryState | None:
+        """State of the last task delivery into this role's pane, if any."""
+        manager = getattr(self, "_delivery_manager", None)
+        delivery_id = getattr(self, "_last_delivery_ids", {}).get((project_ns, role_name))
+        if manager is None or not delivery_id:
+            return None
+        delivery = manager.get(delivery_id)
+        return DeliveryState(delivery.state) if delivery is not None else None
+
+    def _mark_delivery_engaged(self, project_ns: str, role_name: str) -> bool:
+        """The pane has demonstrably taken its task (#463/#1108): settle a
+        written-but-unconfirmed delivery as RUNNING, so nothing re-sends it or
+        keeps telling Lead it may not have arrived. A delivery that was never
+        written, or is already finished, is left alone."""
+        if self._delivery_state_for(project_ns, role_name) not in {
+            DeliveryState.WRITTEN,
+            DeliveryState.SUBMITTING,
+            DeliveryState.ACCEPTED,
+            DeliveryState.UNCERTAIN,
+        }:
+            return False
+        return bool(
+            self._delivery_manager.mark_running(self._last_delivery_ids[(project_ns, role_name)])
+        )
+
+    def _flush_queued_no_pane_messages(
+        self, project_ns: str, role_name: str, *, _attempt: int = 0
+    ) -> None:
         """Deliver `takkub send` messages queued while `role_name` had no
         pane open (#303 item 3), now that it has one. Mirrors
         `_flush_pending_lead_cc`'s retry shape: a no-op if the pane went
@@ -6535,24 +6578,42 @@ class Orchestrator(
         # Now deliver the pending (non-expired) messages
         if not pending:
             return
-        # #473: a message queued while this role's pane was fully closed can
-        # cross a task boundary — Lead may `takkub assign` a brand-new,
-        # unrelated task before this fires (5s after spawn), and the new
-        # pane has no way to know the queued message predates its actual
-        # task. `_assign_dispatch` always stamps a fresh `task_id` onto this
-        # exact PaneState BEFORE spawning; `close()` pops PaneState entirely,
-        # so a closed-then-reopened pane's PaneState starts clean — a truthy
-        # `task_id` here can only mean a NEW assign happened after this
-        # message was queued (a plain manual respawn/reopen with no assign
-        # leaves task_id None, and the message still delivers normally).
         ps = self._pane_state.get(_exit_key(project_ns, role_name))
         current_task_id = ps.task_id if ps else None
+        if current_task_id and any(not rec.get("task_id") for rec in pending):
+            # #1111: these are background for the task, so the task goes first
+            # (bounded: after ~2 minutes they go out regardless).
+            state = self._delivery_state_for(project_ns, role_name)
+            task_pending = bool(ps.last_assigned_task and not ps.task_delivered) or state in {
+                DeliveryState.WRITING,
+                DeliveryState.WRITTEN,
+                DeliveryState.SUBMITTING,
+            }
+            if task_pending and _attempt < _QUEUED_FLUSH_MAX_ATTEMPTS:
+                QTimer.singleShot(
+                    5_000,
+                    lambda: self._flush_queued_no_pane_messages(
+                        project_ns, role_name, _attempt=_attempt + 1
+                    ),
+                )
+                return
+            # Our own send below is not Lead taking over the delivery (#255):
+            # without this it would cancel it and alert Lead.
+            self._mark_delivery_engaged(project_ns, role_name)
+        closed_ts = self._role_last_closed_ts(project_ns, role_name)
         delivered = 0
         dropped_stale = 0
         for rec in pending:
             # A message received during quota handover still belongs to the
-            # same assignment. Only a different task makes it stale (#841).
-            stale = bool(current_task_id and rec.get("task_id") != current_task_id)
+            # same assignment; one stamped with a different task is stale
+            # (#841), and so is one older than the role's last close (#851).
+            # Anything else was left for the task being worked on now (#1111).
+            rec_task = rec.get("task_id")
+            stale = bool(
+                current_task_id
+                and rec_task != current_task_id
+                and (rec_task or rec.get("ts", 0) < closed_ts)
+            )
             body = rec.get("body")
             msg_id = rec.get("id", "")
             if not isinstance(body, str):
@@ -6569,6 +6630,10 @@ class Orchestrator(
                 )
                 dropped_stale += 1
                 continue
+            if current_task_id and not rec_task:
+                body = (
+                    f"[ฝากไว้ก่อนเริ่มงานนี้ — ข้อมูลประกอบใบงานปัจจุบัน ไม่ใช่งานใหม่ ถ้าขัดกันให้ยึดใบงาน]\n{body}"
+                )
             ok, _detail = self.send(role_name, body, from_role=rec.get("from"), project=project_ns)
             if not ok:
                 continue  # keep the durable placeholder until a write succeeds
@@ -6700,6 +6765,10 @@ class Orchestrator(
         # (from_role is None for the CLI's own default, or explicitly
         # "lead") — a peer teammate messaging another teammate is not
         # "Lead recovering delivery" and must not cancel anything.
+        if from_role not in (None, LEAD.name, "user", "remote", "system"):
+            # #1108: a pane that writes a message is past its ready prompt and
+            # working — same proof as `progress()` (#463).
+            self._mark_delivery_engaged(project_ns, from_role)
         if to_role != LEAD.name and from_role in (None, LEAD.name):
             delivery_manager = getattr(self, "_delivery_manager", None)
             if delivery_manager is not None:
@@ -6773,7 +6842,16 @@ class Orchestrator(
                             note="delivery_pending_not_cancelled",
                             kind="delivery-pending-not-cancelled",
                         )
+                    if unconfirmed and self._pane_shows_real_progress(project_ns, to_role):
+                        # #1108: the pane is visibly working — it has the task.
+                        for d in unconfirmed:
+                            delivery_manager.mark_running(d.delivery_id)
+                        unconfirmed = []
+                    # One alert per delivery: Lead already heard about these.
+                    alerted = self.__dict__.setdefault("_uncertain_alerted", set())
+                    unconfirmed = [d for d in unconfirmed if d.delivery_id not in alerted]
                     if unconfirmed:
+                        alerted.update(d.delivery_id for d in unconfirmed)
                         task_ids = ", ".join(sorted({d.task_id[:8] for d in unconfirmed}))
                         self._notify_lead(
                             project_ns,
@@ -8465,6 +8543,8 @@ class Orchestrator(
         if role_name != LEAD.name:
             self.paneClosed.emit(role_name, project_ns)
         self.statusChanged.emit()
+        if not suppress_pipeline:  # a recovery close keeps the same task (#1111)
+            self.__dict__.setdefault("_role_closed_ts", {})[key] = time.time()
         _log_event(
             "close",
             role=role_name,

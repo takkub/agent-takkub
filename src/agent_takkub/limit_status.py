@@ -47,7 +47,9 @@ class LimitWindow:
     # 0% reads as "plenty of quota left", the exact opposite of the truth
     # when the field is missing because the endpoint changed shape.
     utilization: float | None
-    resets_at: datetime
+    # None = the window has not started (claude sends 0% with a null reset until
+    # the first prompt of a new 5h block).
+    resets_at: datetime | None
 
 
 @dataclass
@@ -235,9 +237,12 @@ def _refresh_and_persist(
 
 
 def _parse_window(name: str, value: dict[str, Any] | None) -> LimitWindow | None:
-    if not value or value.get("resets_at") is None:
+    if not value:
         return None
+    raw_reset = value.get("resets_at")
     raw_util = value.get("utilization")
+    if raw_reset is None and raw_util is None:
+        return None
     try:
         # Preserve "field absent" as None instead of coercing to 0.0 — the
         # UI shows "—" for unknown. (`or 0.0` here once turned a schema
@@ -248,7 +253,7 @@ def _parse_window(name: str, value: dict[str, Any] | None) -> LimitWindow | None
     return LimitWindow(
         name=name,
         utilization=utilization,
-        resets_at=datetime.fromisoformat(str(value["resets_at"])),
+        resets_at=datetime.fromisoformat(str(raw_reset)) if raw_reset is not None else None,
     )
 
 
@@ -434,7 +439,7 @@ def _serialize_usage(data: UsageData) -> dict[str, Any]:
             {
                 "name": w.name,
                 "utilization": w.utilization,
-                "resets_at": w.resets_at.isoformat(),
+                "resets_at": w.resets_at.isoformat() if w.resets_at else None,
             }
             for w in data.windows
         ],
@@ -452,7 +457,9 @@ def _deserialize_usage(raw: Any) -> UsageData | None:
                 LimitWindow(
                     name=str(w["name"]),
                     utilization=float(util) if util is not None else None,
-                    resets_at=datetime.fromisoformat(str(w["resets_at"])),
+                    resets_at=datetime.fromisoformat(str(w["resets_at"]))
+                    if w.get("resets_at")
+                    else None,
                 )
             )
         fetched_raw = raw.get("fetched_at")

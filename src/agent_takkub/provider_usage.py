@@ -159,6 +159,24 @@ def display_rows(
     return rows
 
 
+def split_visible(rows: list[ProviderUsage]) -> tuple[list[ProviderUsage], list[str]]:
+    """(rows worth a card, provider names left out). Left out: a provider the
+    user switched off, and one with no quota channel at all — neither card can
+    ever say anything useful. Errors and loading stay: those need attention."""
+    from . import provider_state
+
+    off = provider_state.all_disabled()
+    shown: list[ProviderUsage] = []
+    hidden: list[str] = []
+    for u in rows:
+        if u.provider in off or u.status == STATUS_UNSUPPORTED:
+            if u.provider not in hidden:
+                hidden.append(u.provider)
+        else:
+            shown.append(u)
+    return shown, hidden
+
+
 def usage_to_dict(data: ProviderUsage) -> dict[str, Any]:
     """JSON-safe serialization for the `/api/usage` remote endpoint."""
     return {
@@ -248,7 +266,7 @@ def _claude_usage_from_data(data: limit_status.UsageData) -> ProviderUsage:
         {
             "name": w.name,
             "utilization": w.utilization,
-            "resets_at": w.resets_at.isoformat(),
+            "resets_at": w.resets_at.isoformat() if w.resets_at else None,
         }
         for w in data.windows
     ]

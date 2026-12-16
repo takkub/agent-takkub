@@ -13,6 +13,7 @@ cases apart:
 
 from __future__ import annotations
 
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -229,6 +230,8 @@ class TestQueuedMessageStaleAcrossAssign:
         # BEFORE spawning a closed role's pane — simulate that having
         # happened for a NEW assign made after the message was queued.
         orch._pane_state["p::backend"] = PaneState(task_id="new-task-uuid")
+        # ... and the role's pane has been opened and closed since (#1111).
+        orch._role_closed_ts = {"p::backend": time.time() + 1}
         pane = _make_pane(session=_make_alive_session())
         orch._panes_by_project.setdefault("p", {})["backend"] = pane
 
@@ -240,6 +243,49 @@ class TestQueuedMessageStaleAcrossAssign:
         pane.session.write.assert_not_called()
         abandoned = next(r for r in all_records if r["state"] == "abandoned")
         assert abandoned["abandoned_reason"] == "dropped_stale_task_boundary"
+
+    def test_handoff_queued_after_last_close_reaches_the_assigned_pane_1111(
+        self, orch: Orchestrator
+    ) -> None:
+        """`send` said "will be delivered as soon as it spawns (takkub assign
+        …)" — the assign must not be what throws the message away."""
+        from agent_takkub import role_messages
+
+        orch._role_closed_ts = {"p::backend": time.time() - 60}
+        orch.send("backend", "handoff file", from_role="devops", project="p")
+        notice = orch._queued_no_pane_notice("p", "backend")
+        assert "จะส่ง 1 message" in notice and "ยกเลิก" not in notice
+        orch._pane_state["p::backend"] = PaneState(
+            task_id="new-task-uuid", last_assigned_task="Do it", task_delivered=True
+        )
+        pane = _make_pane(session=_make_alive_session())
+        orch._panes_by_project.setdefault("p", {})["backend"] = pane
+
+        orch._flush_queued_no_pane_messages("p", "backend")
+
+        sent = next(
+            r
+            for r in role_messages.read(orch_mod.RUNTIME_DIR, "p", role="backend")
+            if r["state"] == "sent"
+        )
+        assert "handoff file" in sent["body"] and "ข้อมูลประกอบใบงาน" in sent["body"]
+
+    def test_handoff_waits_for_the_task_to_land_first_1111(
+        self, orch: Orchestrator, monkeypatch
+    ) -> None:
+        timers: list = []
+        monkeypatch.setattr(orch_mod.QTimer, "singleShot", lambda _ms, fn: timers.append(fn))
+        orch.send("backend", "handoff file", from_role="devops", project="p")
+        orch._pane_state["p::backend"] = PaneState(task_id="t", last_assigned_task="Do it")
+        pane = _make_pane(session=_make_alive_session())
+        orch._panes_by_project.setdefault("p", {})["backend"] = pane
+
+        orch._flush_queued_no_pane_messages("p", "backend")
+        pane.session.write.assert_not_called()
+
+        orch._pane_state["p::backend"].task_delivered = True
+        timers.pop(0)()
+        pane.session.write.assert_called()
 
     def test_flush_delivers_unmodified_when_no_new_assign_happened(
         self, orch: Orchestrator

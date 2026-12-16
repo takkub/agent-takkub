@@ -264,8 +264,9 @@ class TestStaleSendsRetired:
         )
         role_messages.append_queued_no_pane(tmp_path, "p", to_role="fe", from_role="lead", body="q")
         o = Orchestrator.__new__(Orchestrator)
+        o.__dict__["_role_closed_ts"] = {"p::fe": float("inf")}  # queued before the last close
         note = o._queued_no_pane_notice("p", "fe")
-        # #851: the queued one is retired at assign, never replayed
+        # #851: an earlier task's queued message is retired at assign, never replayed
         assert "ยกเลิก 1 message ที่ค้างจากงานก่อน" in note
         assert "ยกเลิก 2 ข้อความ" in note
         recs = {r["body"]: r for r in role_messages.read(tmp_path, "p")}

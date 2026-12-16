@@ -1062,13 +1062,23 @@ class AutoResumeMixin:
         no other provider it could legitimately run as. Every other role
         (lead, backend, frontend, qa, reviewer, critic, custom roles, ...)
         can move to any registered provider that's actually usable."""
-        from .provider_config import FORCED_ROLES, PROVIDER_RING, pick_substitute_provider
+        from .provider_config import (
+            FORCED_ROLES,
+            PROVIDER_RING,
+            configured_providers,
+            pick_substitute_provider,
+        )
 
         base_role = role.split("#", 1)[0].strip().lower()
         if base_role in FORCED_ROLES:
             return None
 
         exclude = {hit_provider}
+        # #1110: an installed CLI the user never mapped to any position is not
+        # a place to move their work to without asking.
+        allowed = configured_providers(project)
+        if allowed is not None:
+            exclude.update(set(PROVIDER_RING) - allowed)
         if ps.distinct_from:
             counterpart_key = f"{project}::{ps.distinct_from}"
             counterpart_ps = self._pane_state.get(counterpart_key)

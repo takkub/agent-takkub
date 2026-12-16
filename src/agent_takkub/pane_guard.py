@@ -2402,7 +2402,20 @@ def _explicit_git_target(cmd: str) -> str | None:
     return last
 
 
+# `cat <<'EOF' | bash`: the shell sits AFTER the delimiter, where the introducer
+# check in `_strip_heredoc_bodies` does not look.
+_HEREDOC_PIPED_TO_SHELL = re.compile(
+    rf"<<-?\s*['\"]?\w+['\"]?[^\r\n]*\|[^\r\n]*(?:{_HEREDOC_SHELL_SINK.pattern})", re.I
+)
+
+
 def _in_worktree(cmd: str, cwd: str | None, role: str | None = None) -> bool:
+    # #1107: a file body written through a heredoc is not shell code — JS
+    # `for (…)` inside one read as a shell loop, and a `cd` in one as the git
+    # target, so a worktree pane's own commit was denied. A body that a shell
+    # executes is kept and still judged.
+    if not _HEREDOC_PIPED_TO_SHELL.search(cmd):
+        cmd = _strip_heredoc_bodies(cmd)
     target = _explicit_git_target(cmd)
     if target:
         # #609 round 3b: a RELATIVE target (bare `.`, `..`, `../sibling`, a

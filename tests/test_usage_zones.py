@@ -66,3 +66,49 @@ def test_popup_zones_keep_accounts_together() -> None:
         ("codex", ["a@x", "b@x"]),
         ("claude", [None]),
     ]
+
+
+def test_cards_that_can_never_say_anything_are_left_out(monkeypatch) -> None:
+    """Owner's screenshot 2026-12-16: a switched-off OpenCode and a Cursor with
+    no quota channel took two cards of the popup."""
+    from datetime import UTC, datetime
+
+    from agent_takkub import provider_state
+    from agent_takkub.remote import api
+    from agent_takkub.usage_meter import popup_model
+
+    rows = [
+        ProviderUsage(provider="claude", status="active", utilization=1.0),
+        ProviderUsage(provider="codex", status="error", error="login หมดอายุ"),
+        ProviderUsage(provider="opencode", status="active", spend={"input_tokens": 5}),
+        ProviderUsage(provider="cursor", status="unsupported"),
+    ]
+    monkeypatch.setattr(provider_state, "all_disabled", lambda: {"opencode"})
+    out = popup_model(rows, datetime.now(tz=UTC))
+    assert [z["title"] for z in out["zones"]] == ["Claude", "Codex"]
+    assert "ซ่อน OpenCode, Cursor" in out["status"]
+
+    monkeypatch.setattr(provider_usage, "get_store", lambda: None)
+    monkeypatch.setattr(provider_usage, "display_rows", lambda _store: rows)
+    assert [p["provider"] for p in api.usage()["providers"]] == ["claude", "codex"]
+
+
+def test_claude_5h_row_survives_a_block_that_has_not_started() -> None:
+    """0% with a null reset is what the API sends between 5h blocks; the row
+    used to vanish, leaving only 7d."""
+    from datetime import UTC, datetime
+
+    from agent_takkub import limit_status
+    from agent_takkub.usage_meter import body_rows
+
+    now = datetime.now(tz=UTC)
+    idle = limit_status._parse_window("five_hour", {"utilization": 0, "resets_at": None})
+    assert idle is not None and idle.resets_at is None
+    assert limit_status._parse_window("five_hour", {"resets_at": None}) is None
+    data = limit_status.UsageData(
+        plan="Max", windows=[idle], extra_usage_enabled=False, fetched_at=now
+    )
+    data = limit_status._deserialize_usage(limit_status._serialize_usage(data))
+    assert data is not None
+    row = body_rows(provider_usage._claude_usage_from_data(data), now)[0]
+    assert row[:3] == ("bar", "5h", 0.0) and row[5:] == ("0%", "")

@@ -3613,7 +3613,12 @@ class SpawnEngineMixin:
             # Lead-specific AGENTS.md content (cockpit CLAUDE.md +
             # BLOCKED_DIRS + session brief) — NOT the teammate cheatsheet
             # ensure_agents_md() plants for every other role (#101).
-            if spawn_cwd != str(DATA_HOME) and spec.instruction_channel:
+            # A dev checkout has DATA_HOME == the repo, so a Lead on that
+            # project spawns IN DATA_HOME. The channel never writes into the
+            # cwd, so that is no reason to withhold the policy: skipping it
+            # left codex/gemini/opencode/cursor Leads with no cockpit rules
+            # at all (they answered `takkub ma` as if it were a greeting).
+            if spec.instruction_channel:
                 try:
                     _channel_lead_brief = self._build_post_compact_brief(project_ns)
                     _channel_text = build_lead_agents_text(
@@ -3623,6 +3628,16 @@ class SpawnEngineMixin:
                     _log.exception(
                         "could not render %s Lead context; spawning without it",
                         spec.name,
+                    )
+                if not _channel_text:
+                    _log_event(
+                        "lead_policy_degraded",
+                        role=role_name,
+                        project=project_ns,
+                        provider=spec.name,
+                        reason="policy_text_unavailable",
+                        fallback="none",
+                        is_resume=bool(resume_uuid),
                     )
             elif spawn_cwd != str(DATA_HOME):
                 try:
@@ -5478,6 +5493,10 @@ class SpawnEngineMixin:
             if int(getattr(ps, "auto_respawn_attempts", 0) or 0) < 1:
                 return False
         elif not (getattr(ps, "last_assigned_task", None) or ""):
+            return False
+        elif int(getattr(ps, "auto_respawn_attempts", 0) or 0) < 1:
+            # #1110: a bootstrap timeout is usually transient — retry the CLI
+            # the user chose once (the respawn replays the task) before moving.
             return False
         try:
             lines = session.display_lines() if session is not None else []

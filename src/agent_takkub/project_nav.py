@@ -589,8 +589,7 @@ class ProjectNav(QWidget):
         self._pm_btn.setCheckable(True)  # checked = PM is the page on screen
         self._pm_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._pm_btn.setToolTip(
-            "PM — แชทดูภาพรวมทุกโปรเจค (อ่านอย่างเดียว ไม่สั่งงาน pane)\n"
-            "กดเพื่อเปิด/ไปที่ PM · ปุ่ม ⏻ ด้านขวาปิด PM เมื่อไม่ใช้"
+            "PM — ดูภาพรวมทุกโปรเจคและทำงานตามคำสั่งเจ้าของ\nกดเพื่อเปิด/ไปที่ PM · ปุ่ม ⏻ ด้านขวาปิด PM เมื่อไม่ใช้"
         )
         self._pm_btn.clicked.connect(self._on_pm_bar_clicked)
         pb.addWidget(self._pm_btn, 1)

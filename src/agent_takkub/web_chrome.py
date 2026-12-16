@@ -38,12 +38,19 @@ from PyQt6.QtCore import (
     pyqtSignal,
     pyqtSlot,
 )
-from PyQt6.QtGui import QImage, QKeySequence, QPainterPath, QRegion, QShortcut
+from PyQt6.QtGui import (
+    QGuiApplication,
+    QImage,
+    QKeySequence,
+    QPainterPath,
+    QRegion,
+    QShortcut,
+)
 from PyQt6.QtWebChannel import QWebChannel
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QLabel, QWidget
 
-from . import cockpit_theme
+from . import __version__, cockpit_theme
 from .web_lock import lock_page
 from .web_office_actions import OfficeCommands
 
@@ -266,6 +273,13 @@ class ChromeHost(OfficeCommands, QWidget):
             proxy.setAcceptDrops(True)
             proxy.installEventFilter(self)
         self._drop_hint = False
+
+        # #1109: composer input seq at the last keyboard-language switch, until
+        # the first key after it is checked (None = not armed).
+        self._ime_seq: int | None = None
+        input_method = QGuiApplication.inputMethod()
+        if input_method is not None:
+            input_method.localeChanged.connect(self._on_input_language_changed)
 
         nav.setParent(self)
         nav.hide()  # until the page reports where the slot is
@@ -724,6 +738,49 @@ class ChromeHost(OfficeCommands, QWidget):
                     out.append((proj, role, panes[role]))
         return out
 
+    # ── first key after a keyboard-language switch (#1109) ─────────────
+    def _on_input_language_changed(self) -> None:
+        self._ime_seq = None
+        if not self._page_ready or self._failed:
+            return
+
+        def armed(seq) -> None:
+            self._ime_seq = int(seq) if isinstance(seq, int | float) and seq >= 0 else None
+
+        self._view.page().runJavaScript("window.composerSeq();", armed)
+
+    def _check_first_key(self, event) -> None:
+        """Armed by a language switch: make sure the next typed character
+        reached the composer. Never alters the event itself."""
+        if event.type() == QEvent.Type.InputMethod:
+            if event.preeditString():
+                self._ime_seq = None  # a real composition: the page owns it
+                return
+            text = event.commitString()
+        else:
+            if event.modifiers() & (
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier
+            ):
+                return
+            text = event.text()
+        if not text or not text.isprintable():
+            return  # bare modifier / dead key: keep waiting for the character
+        seq, self._ime_seq = self._ime_seq, None
+        script = f"window.composerRecover({seq}, {json.dumps(text)});"
+
+        def check() -> None:
+            try:
+                self._view.page().runJavaScript(script)
+            except RuntimeError:  # window closed meanwhile
+                pass
+
+        QTimer.singleShot(60, check)
+
+    def cmd_composerKeyRecovered(self, a: dict) -> None:
+        from .orchestrator_text import _log_event
+
+        _log_event("composer_key_recovered")
+
     # ── drag & drop of files onto the page ────────────────────────────
     def eventFilter(self, watched, event) -> bool:
         if watched is self._mw and event.type() in (
@@ -734,7 +791,9 @@ class ChromeHost(OfficeCommands, QWidget):
             self._office_window_event()
         if watched is self._view or watched is self._view.focusProxy():
             t = event.type()
-            if t in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+            if self._ime_seq is not None and t in (QEvent.Type.KeyPress, QEvent.Type.InputMethod):
+                self._check_first_key(event)
+            elif t in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
                 if event.mimeData().hasUrls() and self._drop_target(event) is not None:
                     event.acceptProposedAction()
                     self._set_drop_hint(True)
@@ -1324,6 +1383,17 @@ def _build_tasks(mw: Any, host: ChromeHost, state: dict) -> dict:
     return out
 
 
+def _update_state(text: str) -> dict | None:
+    """The (hidden) update button's own text as {kind, to} for the bottom bar:
+    `to` is "v2.3.9" on an installed cockpit, a commit count on a checkout."""
+    if "Update available" in text:
+        m = re.search(r"\(([^)]*)\)", text)
+        return {"kind": "available", "to": m.group(1) if m else ""}
+    if "Updating" in text:
+        return {"kind": "busy", "to": ""}
+    return None
+
+
 def _build_bottom(mw: Any) -> dict:
     def txt(name: str) -> str:
         w = getattr(mw, name, None)
@@ -1355,6 +1425,8 @@ def _build_bottom(mw: Any) -> dict:
         "perf": perf,
         "overage": over,
         "update": upd,
+        "updateState": _update_state(upd),
+        "version": __version__,
         "localEdits": upd if "Local edits" in upd else "",
         "health": health,
         "pid": os.getpid(),

@@ -933,10 +933,10 @@ def usage() -> dict:
 
     # One row per account, grouped by provider — the same rows the desktop
     # meter shows (a second Codex/Claude account used to be missing here).
-    providers = [
-        provider_usage.usage_to_dict(row)
-        for row in provider_usage.display_rows(provider_usage.get_store())
-    ]
+    rows, _hidden = provider_usage.split_visible(
+        provider_usage.display_rows(provider_usage.get_store())
+    )
+    providers = [provider_usage.usage_to_dict(row) for row in rows]
     # #192: the phone had no way to tell whether it was talking to an old
     # cockpit build that predates a mirror-diagnostics fix — this rides
     # along on the endpoint the PWA already polls every USAGE_POLL_MS tick,
