@@ -5707,7 +5707,11 @@ class LeadInboxMixin:
             lead,
             _notify_sess,
             delay,
-            payload=payload if human_input else None,
+            # #1121: every notice carries its payload (never repasted) so the
+            # composer is checked before another Enter goes into the Lead pane
+            # — 86 resends in one day landed on a Lead that had already queued
+            # the notice.
+            payload=payload,
             repaste=False,
             content_fragment=body,
             # #1041: a done/FAILED/handoff report is something the Lead acts

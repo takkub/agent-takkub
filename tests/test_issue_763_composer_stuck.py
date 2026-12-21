@@ -63,3 +63,32 @@ def test_working_with_busy_marker_or_recent_output_or_empty_composer_unchanged()
     assert _display(_Sess(pending=True, busy=True)) == "working"
     assert _display(_Sess(pending=True, quiet=1.0)) == "working"
     assert _display(_Sess(pending=False)) == "working"
+
+
+# ── #1121: claude's queued-message hint is not a stuck draft ────────────────
+_DIV = "─" * 60
+_FOOT = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt"
+_MSG = '[lead → qa] [ข้อความถึง qa] อ่านไฟล์นี้: "C:/x/114302803670-qa.md"'
+
+
+def _region(*rows):
+    return "\n".join(rows).lower()
+
+
+def test_queued_hint_is_not_pending_input():
+    # live qa pane, 2026-12-20 11:43: message queued mid-turn, then reported
+    # send-stuck and hit with seven more Enters.
+    region = _region(_DIV, "❯ Press up to edit queued messages", _DIV, _FOOT)
+    assert not _input_has_content(region, _MSG)
+    assert not _input_has_content(region, "", glyph_only=True)
+
+
+def test_queued_echo_above_the_hint_is_not_a_stuck_draft():
+    region = _region(f"❯ {_MSG}", "", _DIV, "❯ Press up to edit queued messages", _DIV, _FOOT)
+    assert not _input_has_content(region, _MSG)
+
+
+def test_real_draft_in_a_busy_claude_composer_still_reads_pending():
+    region = _region(_DIV, f"❯ {_MSG}", "  (file-read tool)", _DIV, _FOOT)
+    assert _input_has_content(region, _MSG)
+    assert _input_has_content(region, "", glyph_only=True)

@@ -1317,7 +1317,13 @@ _EMPTY_PROMPT_PLACEHOLDERS: tuple[str, ...] = (
     "type your message or",
     "type your message",
     "ask anything...",
+    # #1121: claude/agy replace the empty composer with this hint once a
+    # message sent mid-turn has joined their queue (live transcript,
+    # 2026-12-20 qa pane). It is a hint, not a draft.
+    "press up to edit queued messages",
 )
+#: #1121: composer hint that proves the box is empty and a message is queued.
+_QUEUED_HINT = "press up to edit queued messages"
 _PROMPT_LINE_PREFIX_RE = re.compile(r"^[›❯]\s*(.*)$")
 _DIVIDER_LINE_RE = re.compile(r"^[─\-═]{4,}\s*$")
 _STATUS_CHROME_KEYWORDS: tuple[str, ...] = (
@@ -1371,7 +1377,15 @@ def _input_has_content(region: str, fragment: str, *, glyph_only: bool = False) 
         # Thai task sitting inline never matched a raw substring — the stuck
         # draft read as "no pending input" and the delivery was marked accepted.
         frag = _fragment_key(fragment)[:_INPUT_FRAGMENT_LEN]
-        if bool(frag) and frag in _fragment_key(region):
+        # #1121: with the queued hint in the composer row the box is empty, so
+        # the fragment can only be the queued/submitted echo above it. Reading
+        # that echo as a stuck draft sent Enter again and again into a pane
+        # that had already taken the message, then reported it as stuck.
+        queued_hint = any(
+            (m := _PROMPT_LINE_PREFIX_RE.match(ln.strip())) and _QUEUED_HINT in m.group(1)
+            for ln in region.splitlines()
+        )
+        if bool(frag) and not queued_hint and frag in _fragment_key(region):
             return True
 
     # #738: raw rows, not pre-stripped ones — the WRAPPED-draft rule below has to
