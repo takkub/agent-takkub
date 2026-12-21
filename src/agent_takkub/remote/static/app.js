@@ -2835,7 +2835,75 @@
     fetchPulse();
     stopPulsePolling();
     state.pulseTimer = setInterval(fetchPulse, 5000);
+    startUpdatePolling();
   }
+
+  // ---------------------------------------------------------------
+  // Cockpit update (GET/POST api/update) — the desktop update button,
+  // reachable from the phone. GET is view-safe; POST needs control mode.
+  // An older cockpit answers 404: the banner simply never shows.
+  // ---------------------------------------------------------------
+
+  var updateState = { timer: null, busy: false, from: "" };
+  var UPDATE_POLL_MS = 5 * 60 * 1000;
+  var UPDATE_BUSY_POLL_MS = 5000;
+
+  function renderUpdateBanner(data) {
+    var btn = $("update-banner");
+    if (!btn) return;
+    var busy = !!(data && data.busy);
+    if (updateState.busy && data && !busy && !data.error && data.current !== updateState.from) {
+      toast("อัปเดตเป็น v" + data.current + " แล้ว");
+    }
+    updateState.busy = busy;
+    if (!data || !data.supported || (!data.available && !busy && !data.error)) {
+      btn.classList.remove("show");
+      return;
+    }
+    btn.classList.add("show");
+    btn.classList.toggle("error", !busy && !!data.error);
+    btn.disabled = busy || state.mode !== "control";
+    if (busy) btn.textContent = "กำลังอัปเดต cockpit… เสร็จแล้วจะเริ่มใหม่เอง";
+    else if (data.error) btn.textContent = "อัปเดตไม่สำเร็จ — แตะเพื่อลองใหม่ (v" + data.latest + ")";
+    else if (state.mode !== "control") btn.textContent = "มี cockpit v" + data.latest + " — อัปเดตได้ในโหมด CONTROL";
+    else btn.textContent = "มี cockpit v" + data.latest + " (ตอนนี้ v" + data.current + ") — แตะเพื่ออัปเดต";
+    btn.dataset.latest = data.latest || "";
+    btn.dataset.current = data.current || "";
+  }
+
+  function fetchUpdateStatus() {
+    apiFetch("api/update")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(renderUpdateBanner)
+      .catch(function () { /* restarting or offline — the next tick retries */ });
+  }
+
+  function startUpdatePolling(fast) {
+    if (updateState.timer) clearInterval(updateState.timer);
+    fetchUpdateStatus();
+    updateState.timer = setInterval(function () {
+      fetchUpdateStatus();
+      if (fast && !updateState.busy) startUpdatePolling(false);
+    }, fast ? UPDATE_BUSY_POLL_MS : UPDATE_POLL_MS);
+  }
+
+  function onUpdateBannerClick() {
+    var btn = $("update-banner");
+    var latest = btn.dataset.latest;
+    if (!window.confirm("อัปเดต cockpit เป็น v" + latest + " ?\n\ncockpit จะเริ่มใหม่เอง งานของ pane ที่กำลังทำจะหยุดชั่วคราวแล้วทีมกลับมาต่อ")) return;
+    updateState.from = btn.dataset.current || "";
+    btn.disabled = true;
+    apiFetch("api/update", { method: "POST" })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok) { toast((res.d && res.d.msg) || "เริ่มอัปเดตไม่ได้"); fetchUpdateStatus(); return; }
+        renderUpdateBanner(res.d);
+        startUpdatePolling(true);
+      })
+      .catch(function () { toast("เริ่มอัปเดตไม่ได้ — เชื่อมต่อ cockpit ไม่สำเร็จ"); fetchUpdateStatus(); });
+  }
+
+  if ($("update-banner")) $("update-banner").addEventListener("click", onUpdateBannerClick);
 
   function stopPulsePolling() {
     if (state.pulseTimer) { clearInterval(state.pulseTimer); state.pulseTimer = null; }

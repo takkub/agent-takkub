@@ -502,6 +502,28 @@ def confirm_verdict_for_provider(
     return (verdict, pct) if verdict != "unknown" else ("unknown", 0.0)
 
 
+def cached_verdict_for_provider(provider: str) -> tuple[str, float]:
+    """`confirm_verdict_for_provider` without the network: reads only what
+    the usage store already holds. For callers on the Qt thread (#1112 — the
+    reroute picker ran a live Codex usage round trip there and froze the UI
+    for 10.6 s). No figure yet → "unknown", and a background refresh is
+    kicked so the next pick has one."""
+    try:
+        from .provider_usage import STATUS_ACTIVE, get_store
+
+        store = get_store()
+        usage = store.get(provider)
+        if usage is None or getattr(usage, "status", None) != STATUS_ACTIVE:
+            store.refresh_now(provider)
+            return "unknown", 0.0
+        verdict, pct = _classify_utilizations(
+            _window_utilizations(usage), auto_resume.QUOTA_REPROBE_EXHAUSTED_PERCENT
+        )
+    except Exception:
+        return "unknown", 0.0
+    return (verdict, pct) if verdict != "unknown" else ("unknown", 0.0)
+
+
 def _usage_confirms_limit(
     usage: UsageData | None, threshold: float = auto_resume.CONFIRM_UTILIZATION_PCT
 ) -> bool:
@@ -1108,7 +1130,8 @@ class AutoResumeMixin:
                 break
             # Check if candidate has <10% quota remaining or is confirmed quota-hit (#798)
             try:
-                verdict, pct = confirm_verdict_for_provider(cand, None)
+                # Qt thread: cached figures only, never a live probe (#1112).
+                verdict, pct = cached_verdict_for_provider(cand)
                 if verdict == "confirmed" or pct >= 90.0:
                     _log_event("reroute_candidate_low_quota", provider=cand, util=pct)
                     exclude.add(cand)
@@ -1350,11 +1373,15 @@ class AutoResumeMixin:
                 _from_auto_respawn=True,
                 _shard_total=snap_shard_total,
             )
+            # #1116: a spawn parked behind the gate returns ok with "deferred"
+            # — no session exists yet, so the log must not read as a success.
+            deferred = ok and "deferred" in msg
             _log_event(
                 "quota_reroute_respawn",
                 role=role,
                 project=project,
-                ok=ok,
+                ok=ok and not deferred,
+                deferred=deferred,
                 msg=msg[:160],
                 to_provider=new_provider,
             )

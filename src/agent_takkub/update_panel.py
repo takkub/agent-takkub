@@ -828,7 +828,13 @@ class MainWindowUpdateMixin:
         except Exception:
             return None
 
-    def _start_npm_update_install(self, latest: str) -> None:
+    def _start_npm_update_install(self, latest: str, *, quiet: bool = False) -> None:
+        """``quiet`` = started from the phone (Remote): a failure is kept in
+        ``_remote_update_error`` for the phone to show instead of opening a
+        modal on a desktop nobody is sitting at (a modal also parks every
+        pane spawn until someone closes it)."""
+        self._remote_update_busy = True
+        self._remote_update_error = ""
         self._btn_update.setEnabled(False)
         self._btn_update.setText(f"⬇ Updating to v{latest}…")
         self._status.showMessage(
@@ -839,8 +845,15 @@ class MainWindowUpdateMixin:
 
         def _installed(ok: bool, current: str, _latest: str, msg: str) -> None:
             try:
+                self._remote_update_busy = False
                 self._btn_update.setEnabled(True)
                 self._status.clearMessage()
+                if not ok and quiet:
+                    self._remote_update_error = msg
+                    self._refresh_update_button()
+                    self._status.showMessage(f"อัปเดตจากมือถือไม่สำเร็จ: {msg}", 20_000)
+                    _log_event("cockpit_npm_update_failed", version=latest, source="remote")
+                    return
                 if not ok:
                     self._btn_update.setText("🔄 Update via npm")
                     QMessageBox.critical(

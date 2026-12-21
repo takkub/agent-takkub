@@ -1250,10 +1250,15 @@ def detect_project_kind(root: Path) -> str:
     packages itself unusually would be a worse failure than the one this
     replaces.
     """
-    if any((root / m).exists() for m in _PYTHON_MARKERS) or (root / "tests").is_dir():
+    if any((root / m).exists() for m in _PYTHON_MARKERS):
         return "python"
+    # #1119: a Node repo that keeps its tests in `tests/` was taken for
+    # Python by the bare-directory rule and the gate died on "No module
+    # named pytest". The directory only decides when nothing else does.
     if any((root / m).exists() for m in _NODE_MARKERS):
         return "node"
+    if (root / "tests").is_dir():
+        return "python"
     return "unknown"
 
 

@@ -289,6 +289,43 @@ class TestCodexCliVersion:
         assert mcp_bridge._codex_cli_version("codex", ".", {}) is None
 
 
+class TestCodexMcpResolveRetry1116:
+    def _fresh(self, monkeypatch):
+        monkeypatch.setattr(mcp_bridge, "_codex_mcp_names_cache", {})
+        monkeypatch.setattr(mcp_bridge, "_codex_config_fingerprint", lambda env, cwd: "fp")
+
+    def test_slow_codex_gets_a_second_longer_try(self, monkeypatch):
+        import subprocess as sp
+
+        self._fresh(monkeypatch)
+        timeouts = []
+
+        class _Result:
+            stdout = '[{"name": "figma"}]'
+
+        def _run(*a, **kw):
+            timeouts.append(kw["timeout"])
+            if len(timeouts) == 1:
+                raise sp.TimeoutExpired(cmd="codex", timeout=kw["timeout"])
+            return _Result()
+
+        monkeypatch.setattr(mcp_bridge.subprocess, "run", _run)
+        assert mcp_bridge._codex_resolved_mcp_names("codex-x", ".", {}) == ["figma"]
+        assert timeouts == [5, 12]
+
+    def test_failure_names_its_kind_and_still_refuses(self, monkeypatch):
+        import subprocess as sp
+
+        self._fresh(monkeypatch)
+
+        def _run(*a, **kw):
+            raise sp.CalledProcessError(3, "codex")
+
+        monkeypatch.setattr(mcp_bridge.subprocess, "run", _run)
+        with pytest.raises(mcp_bridge.McpResolutionError, match="codex exited 3"):
+            mcp_bridge._codex_resolved_mcp_names("codex-y", ".", {})
+
+
 class TestCodexCliVersionCached:
     """`_codex_cli_version_cached` — the per-session cache every codex-family
     spawn actually calls through (2026-08-06). Every codex spawn used to pay

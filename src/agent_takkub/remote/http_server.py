@@ -385,6 +385,13 @@ class _Bridge(QObject):
                     pending.reply.put((exc.status, {"ok": False, "msg": exc.msg}))
             elif pending.action == "usage":
                 pending.reply.put((200, api.usage()))
+            elif pending.action == "update_status":
+                pending.reply.put((200, api.update_status()))
+            elif pending.action == "update_start":
+                try:
+                    pending.reply.put((200, api.update_start()))
+                except api.RemoteApiError as exc:
+                    pending.reply.put((exc.status, {"ok": False, "msg": exc.msg}))
             else:
                 pending.reply.put((404, {"ok": False, "msg": "unknown action"}))
         except Exception:
@@ -773,6 +780,9 @@ class _RemoteHandler(http.server.BaseHTTPRequestHandler):
         elif rest == "/api/usage":
             if self._check_bearer() and self._check_password_gate():
                 self._respond_marshaled("usage", {})
+        elif rest == "/api/update":
+            if self._check_bearer() and self._check_password_gate():
+                self._respond_marshaled("update_status", {})
         elif rest == "/api/usage/history":
             if self._check_bearer() and self._check_password_gate():
                 self._respond_marshaled(
@@ -926,6 +936,13 @@ class _RemoteHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "msg": "bad json"})
                 return
             self._respond_marshaled("close", {"project": payload.get("project")})
+        elif rest == "/api/update":
+            if not self._check_bearer() or not self._check_password_gate():
+                return
+            if not self.server.auth.allows_control():
+                self._send_json(403, {"ok": False, "msg": "view mode: control is disabled"})
+                return
+            self._respond_marshaled("update_start", {})
         elif rest == "/api/team-preset":
             if not self._check_bearer() or not self._check_password_gate():
                 return

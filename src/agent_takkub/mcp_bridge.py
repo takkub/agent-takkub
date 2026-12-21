@@ -306,22 +306,43 @@ def _codex_resolved_mcp_names(provider_bin: str, cwd: str, env: dict[str, str]) 
     with _codex_resolve_lock:
         if cache_key in _codex_mcp_names_cache:
             return list(_codex_mcp_names_cache[cache_key])
-        try:
-            result = subprocess.run(
-                [provider_bin, "-c", "features.plugins=false", "mcp", "list", "--json"],
-                cwd=cwd,
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=5,
-                check=True,
-                creationflags=SUBPROCESS_NO_WINDOW,
-            )
-            servers = json.loads(result.stdout)
-        except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
-            raise McpResolutionError("could not resolve inherited Codex MCP servers") from exc
+        # #1116: one 5 s try failed six times in two minutes on a loaded Mac
+        # and the Lead never opened. A slow `codex` gets one longer second
+        # try; the error names the kind of failure (never config content).
+        servers = None
+        why = "codex printed no server list"
+        cause: Exception | None = None
+        for timeout_s in (5, 12):
+            try:
+                result = subprocess.run(
+                    [provider_bin, "-c", "features.plugins=false", "mcp", "list", "--json"],
+                    cwd=cwd,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout_s,
+                    check=True,
+                    creationflags=SUBPROCESS_NO_WINDOW,
+                )
+                servers = json.loads(result.stdout)
+                break
+            except subprocess.TimeoutExpired as exc:
+                why, cause = f"timed out after {timeout_s}s", exc
+            except subprocess.CalledProcessError as exc:
+                why, cause = f"codex exited {exc.returncode}", exc
+                break
+            except (OSError, subprocess.SubprocessError) as exc:
+                why, cause = f"could not run codex ({type(exc).__name__})", exc
+                break
+            except json.JSONDecodeError as exc:
+                why, cause = "codex printed non-JSON output", exc
+                break
+        if servers is None:
+            raise McpResolutionError(
+                f"could not resolve inherited Codex MCP servers: {why}"
+            ) from cause
         if not isinstance(servers, list):
             raise McpResolutionError("Codex MCP list returned a non-list payload")
         names = [server.get("name") for server in servers if isinstance(server, dict)]

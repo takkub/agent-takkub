@@ -908,6 +908,15 @@ def test_hook_carries_pane_claude_dirs(monkeypatch):
     }
 
 
+def test_run_ids_differ_inside_one_millisecond(monkeypatch):
+    """Two runs in the same millisecond shared an id, so the second one's
+    result overwrote the first (seen as a dropped lesson on the Ubuntu runner)."""
+    monkeypatch.setattr(pipeline.time, "time", lambda: 1_800_000_000.123)
+    monkeypatch.setattr(pipeline.time, "strftime", lambda _fmt: "20261221-000000")
+    ids = [pipeline._run_id("reflect") for _ in range(5)]
+    assert len(set(ids)) == 5 and ids == sorted(ids)
+
+
 def test_no_provider_parks_the_episode_then_retries_when_one_is_back_993(_ready, monkeypatch):
     """#993: a worth-10 qa reflection failed "no provider" during a transient
     quota hit and was lost for good (later runs were worth<3 skips), and the

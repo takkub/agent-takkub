@@ -76,6 +76,25 @@
   }
   #offline-banner.show { display: block; }
 
+  /* ---------- cockpit update banner ---------- */
+  #update-banner {
+    display: none;
+    width: 100%;
+    border: 0;
+    background: var(--accent);
+    color: var(--accent-ink);
+    text-align: center;
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 650;
+    padding: 9px 10px;
+    min-height: 40px;
+    cursor: pointer;
+  }
+  #update-banner.show { display: block; }
+  #update-banner:disabled { opacity: 0.75; cursor: default; }
+  #update-banner.error { background: var(--danger); color: #fff; }
+
   /* ---------- header ---------- */
   header {
     position: relative;
@@ -1377,6 +1396,7 @@
 <body>
 <div id="app">
   <div id="offline-banner">cockpit ออฟไลน์ — กำลังลองเชื่อมต่อใหม่</div>
+  <button id="update-banner" type="button"></button>
 
   <header>
     <div class="header-row">

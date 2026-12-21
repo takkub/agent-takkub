@@ -338,7 +338,16 @@ def _scan_claude_transcript_tools(
                         for b in blocks:
                             if isinstance(b, dict) and b.get("type") == "tool_use":
                                 name = b.get("name")
-                                if isinstance(name, str) and name and not name.startswith("mcp__"):
+                                # Built-in tools are PascalCase words. A model
+                                # that calls a tool that does not exist
+                                # (`bash`, `takkub`, `bash-placeholder`) also
+                                # leaves a tool_use record: not drift.
+                                if (
+                                    isinstance(name, str)
+                                    and name.isalnum()
+                                    and name.isascii()
+                                    and name[:1].isupper()
+                                ):
                                     tools.add(name)
             except OSError:
                 continue

@@ -738,6 +738,8 @@ CLAUDE_DEFAULT_BUILTIN_TOOLS: tuple[str, ...] = (
     "ListAgents",
     "SendMessage",
     "PushNotification",
+    # Seen in real sessions on Claude Code 2.1.346 (doctor tools_drift).
+    "ReadNotifications",
 )
 
 # Tools hard-cut in Phase 1 (#581): never called in 14 days / 685 sessions /

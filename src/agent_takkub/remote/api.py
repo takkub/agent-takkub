@@ -940,6 +940,65 @@ def resume_lead(orch, project: object, session_uuid: object) -> dict:
     }
 
 
+def _update_host():
+    """The desktop main window, which owns the npm update check and install
+    (`update_panel.MainWindowUpdateMixin`). None in a headless cockpit."""
+    try:
+        from PyQt6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        for widget in app.topLevelWidgets() if app is not None else ():
+            if hasattr(widget, "_start_npm_update_install"):
+                return widget
+    except Exception:
+        pass
+    return None
+
+
+def _version_key(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", text)[:4])
+
+
+def update_status() -> dict:
+    """View-mode safe (read-only): what the desktop update chip already knows.
+    Reads the main window's cached registry check — a phone poll never runs
+    `npm view` itself. `supported` is False on a git checkout (its update is
+    a `git pull` with local-edit prompts, desktop only)."""
+    from .. import __version__
+
+    host = _update_host()
+    cache = getattr(host, "_npm_update_cache", None) or {}
+    latest = str(cache.get("latest") or "")
+    supported = host is not None and _config.is_installed_package()
+    return {
+        "ok": True,
+        "current": __version__,
+        "latest": latest,
+        "supported": supported,
+        "available": supported
+        and bool(latest)
+        and _version_key(latest) > _version_key(__version__),
+        "busy": bool(getattr(host, "_remote_update_busy", False)),
+        "error": str(getattr(host, "_remote_update_error", "") or ""),
+    }
+
+
+def update_start() -> dict:
+    """control-mode only (enforced by the HTTP handler). Starts the same
+    `npm install -g` + automatic restart the desktop button runs, without the
+    desktop confirmation dialog: the phone already asked. A failure is
+    reported through `update_status().error`, never a modal on the desktop."""
+    status = update_status()
+    if not status["supported"]:
+        raise RemoteApiError(400, "อัปเดตจากมือถือได้เฉพาะ cockpit ที่ติดตั้งผ่าน npm")
+    if status["busy"]:
+        raise RemoteApiError(409, "กำลังอัปเดตอยู่แล้ว")
+    if not status["available"]:
+        raise RemoteApiError(400, "ไม่มีเวอร์ชันใหม่ให้อัปเดต")
+    _update_host()._start_npm_update_install(status["latest"], quiet=True)
+    return {**status, "busy": True, "error": ""}
+
+
 def usage() -> dict:
     """View-mode safe (read-only). Per the provider-usage design doc §4:
     remote must NEVER trigger a live provider fetch — a phone poll would

@@ -279,6 +279,17 @@ def test_doctor_drift_check_matches_known_baseline(tmp_path):
     assert "3 tools checked" in finding.detail
 
 
+def test_doctor_drift_check_ignores_tool_names_the_model_made_up(tmp_path):
+    """A call to a tool that does not exist (`bash`, `takkub`) also leaves a
+    tool_use record; built-in tools are PascalCase words."""
+    sess = tmp_path / "projects" / "p1" / "sess.jsonl"
+    _write_session_transcript(
+        sess, ["Bash", "ReadNotifications", "bash", "takkub", "bash-placeholder", "x_placeholder"]
+    )
+    finding = check_claude_tools_drift(projects_dir=tmp_path)
+    assert finding.status == Status.OK, finding.detail
+
+
 def test_doctor_drift_check_warns_on_new_tools(tmp_path):
     """Transcript with unexpected new built-in tools produces Status.WARN."""
     sess = tmp_path / "projects" / "p1" / "sess.jsonl"

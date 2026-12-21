@@ -480,6 +480,13 @@ class TestDetectProjectKind:
         (tmp_path / "tests").mkdir()
         assert qa_gate.detect_project_kind(tmp_path) == "python"
 
+    def test_node_project_with_a_tests_dir_is_node_1119(self, tmp_path) -> None:
+        """package.json + tests/ and no Python config: the gate picked pytest
+        and stopped on "No module named pytest"."""
+        (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "tests").mkdir()
+        assert qa_gate.detect_project_kind(tmp_path) == "node"
+
     def test_node_markers(self, tmp_path) -> None:
         (tmp_path / "pnpm-workspace.yaml").write_text("", encoding="utf-8")
         assert qa_gate.detect_project_kind(tmp_path) == "node"

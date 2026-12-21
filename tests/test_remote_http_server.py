@@ -15,6 +15,7 @@ import os
 import socket
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 
@@ -1443,6 +1444,99 @@ class TestUrlOnlyAuth:
         assert cfg.pairing_url() == "https://h.example/s/#token=t"
         cfg.url_only_auth = True
         assert cfg.pairing_url() == "https://h.example/s/"
+
+
+class TestUpdateRoute:
+    """GET/POST `/api/update` — the desktop update button from the phone.
+    GET is view-mode safe (cached check only); POST starts an install and a
+    restart, so it is control-gated."""
+
+    def test_get_returns_cached_status(self, server, monkeypatch):
+        monkeypatch.setattr(api, "update_status", lambda: {"ok": True, "available": True})
+        status, body = _run_pumped(
+            lambda: _get_status(_url(server, "/sek/api/update"), {"Authorization": "Bearer tok"})
+        )
+        assert (status, json.loads(body)) == (200, {"ok": True, "available": True})
+
+    def test_get_requires_bearer_auth(self, server):
+        status, _ = _get_status(_url(server, "/sek/api/update"))
+        assert status == 404
+
+    def test_post_in_control_mode_starts_the_update(self, server, monkeypatch):
+        started = []
+        monkeypatch.setattr(api, "update_start", lambda: started.append(1) or {"busy": True})
+        status, body = _run_pumped(
+            lambda: _post_status(
+                _url(server, "/sek/api/update"), {}, {"Authorization": "Bearer tok"}
+            )
+        )
+        assert (status, json.loads(body), started) == (200, {"busy": True}, [1])
+
+    def test_post_in_view_mode_is_forbidden(self, monkeypatch):
+        started = []
+        monkeypatch.setattr(api, "update_start", lambda: started.append(1) or {})
+        config = RemoteConfig(bind_port=0, secret_path="sek", token="tok", mode="view")
+        srv = http_server.start_server(config, _FakeOrch())
+        try:
+            status, _ = _post_status(
+                _url(srv, "/sek/api/update"), {}, {"Authorization": "Bearer tok"}
+            )
+            assert status == 403 and started == []
+        finally:
+            srv.stop()
+
+    def test_post_refusal_surfaces_as_its_status(self, server, monkeypatch):
+        def _refuse():
+            raise api.RemoteApiError(409, "กำลังอัปเดตอยู่แล้ว")
+
+        monkeypatch.setattr(api, "update_start", _refuse)
+        status, body = _run_pumped(
+            lambda: _post_status(
+                _url(server, "/sek/api/update"), {}, {"Authorization": "Bearer tok"}
+            )
+        )
+        assert status == 409 and json.loads(body)["ok"] is False
+
+
+class TestUpdateApi:
+    def _host(self, latest, busy=False):
+        calls = []
+        host = types.SimpleNamespace(
+            _npm_update_cache={"ok": True, "latest": latest},
+            _remote_update_busy=busy,
+            _remote_update_error="",
+            _start_npm_update_install=lambda v, quiet=False: calls.append((v, quiet)),
+        )
+        return host, calls
+
+    def test_newer_registry_version_on_an_installed_cockpit_is_available(self, monkeypatch):
+        host, calls = self._host("99.0.0")
+        monkeypatch.setattr(api, "_update_host", lambda: host)
+        monkeypatch.setattr(api._config, "is_installed_package", lambda: True)
+        assert api.update_status()["available"] is True
+        assert api.update_start()["busy"] is True
+        assert calls == [("99.0.0", True)]  # quiet: no modal on the desktop
+
+    def test_git_checkout_or_same_version_or_busy_is_refused(self, monkeypatch):
+        from agent_takkub import __version__
+
+        host, calls = self._host("99.0.0")
+        monkeypatch.setattr(api, "_update_host", lambda: host)
+        monkeypatch.setattr(api._config, "is_installed_package", lambda: False)
+        assert api.update_status()["supported"] is False
+        with pytest.raises(api.RemoteApiError):
+            api.update_start()
+
+        monkeypatch.setattr(api._config, "is_installed_package", lambda: True)
+        host._npm_update_cache = {"ok": True, "latest": __version__}
+        with pytest.raises(api.RemoteApiError):
+            api.update_start()
+
+        host._npm_update_cache = {"ok": True, "latest": "99.0.0"}
+        host._remote_update_busy = True
+        with pytest.raises(api.RemoteApiError) as exc:
+            api.update_start()
+        assert exc.value.status == 409 and calls == []
 
 
 class TestTeamPresetRoute:

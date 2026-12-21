@@ -7,6 +7,8 @@ Qt open handlers and the JS link provider are exercised by live e2e.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from agent_takkub.terminal_widget import _resolve_open_path
 
 
@@ -156,57 +158,67 @@ class TestExecExtensionGuard:
             assert _is_exec_path(Path(name)) is False, name
 
 
-class TestPathConfinement:
-    """M3#13: a clicked path must lie within the pane cwd or an allowed base;
-    anything escaping the subtree (absolute elsewhere, or `../` traversal) is
-    refused so a pane can't lure a click onto an arbitrary file."""
+class TestClickOpensAnyLocalPath:
+    """Owner decision 2026-12-21: a clicked path opens wherever it is on this
+    machine. The old cwd/repo-only rule dropped scratchpad and home paths
+    without a word (13 dead clicks in one morning's log)."""
 
-    def test_path_inside_cwd_allowed(self, tmp_path):
-        from agent_takkub.terminal_widget import _within_allowed_bases
+    def _pane(self, cwd):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
 
-        f = tmp_path / "docs" / "x.md"
-        f.parent.mkdir()
-        f.write_text("x", encoding="utf-8")
-        assert _within_allowed_bases(f, cwd=str(tmp_path), extra_bases=()) is True
+        return SimpleNamespace(
+            _cwd=str(cwd),
+            _log_link_event=MagicMock(),
+            _link_notice=MagicMock(),
+            openInEditorRequested=MagicMock(),
+        )
 
-    def test_path_inside_extra_base_allowed(self, tmp_path):
-        from agent_takkub.terminal_widget import _within_allowed_bases
-
-        repo = tmp_path / "repo"
-        repo.mkdir()
-        f = repo / "ARCHITECTURE.md"
-        f.write_text("x", encoding="utf-8")
-        assert _within_allowed_bases(f, cwd=None, extra_bases=(str(repo),)) is True
-
-    def test_path_outside_all_bases_refused(self, tmp_path):
-        from agent_takkub.terminal_widget import _within_allowed_bases
+    def test_file_outside_the_project_opens_in_the_editor(self, tmp_path):
+        import agent_takkub.terminal_widget as terminal_mod
 
         cwd = tmp_path / "proj"
-        outside = tmp_path / "elsewhere" / "secret.txt"
         cwd.mkdir()
+        outside = tmp_path / "scratchpad" / "note.txt"
         outside.parent.mkdir()
         outside.write_text("x", encoding="utf-8")
-        assert _within_allowed_bases(outside, cwd=str(cwd), extra_bases=()) is False
+        pane = self._pane(cwd)
+        terminal_mod.TerminalWidget._on_open_path(pane, str(outside))
+        pane.openInEditorRequested.emit.assert_called_once_with(str(outside))
 
-    def test_dotdot_traversal_refused(self, tmp_path):
-        from pathlib import Path
+    def test_home_relative_path_is_expanded(self, tmp_path, monkeypatch):
+        from agent_takkub.terminal_widget import _resolve_open_path
 
-        from agent_takkub.terminal_widget import _within_allowed_bases
-
-        cwd = tmp_path / "proj"
-        cwd.mkdir()
-        secret = tmp_path / "secret.txt"
-        secret.write_text("x", encoding="utf-8")
-        # cwd/../secret.txt escapes the cwd subtree once resolved
-        escaped = Path(str(cwd)) / ".." / "secret.txt"
-        assert _within_allowed_bases(escaped, cwd=str(cwd), extra_bases=()) is False
-
-    def test_no_bases_refuses_everything(self, tmp_path):
-        from agent_takkub.terminal_widget import _within_allowed_bases
-
-        f = tmp_path / "x.md"
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        f = tmp_path / "AppData" / "note.txt"
+        f.parent.mkdir()
         f.write_text("x", encoding="utf-8")
-        assert _within_allowed_bases(f, cwd=None, extra_bases=()) is False
+        assert _resolve_open_path("~/AppData/note.txt") == f
+
+    def test_missing_path_tells_the_user_instead_of_doing_nothing(self, tmp_path):
+        import agent_takkub.terminal_widget as terminal_mod
+
+        pane = self._pane(tmp_path)
+        terminal_mod.TerminalWidget._on_open_path(pane, "/root/on-the-server.txt")
+        pane._link_notice.assert_called_once()
+        pane.openInEditorRequested.emit.assert_not_called()
+
+    def test_executable_outside_the_project_is_revealed_not_run(self, tmp_path, monkeypatch):
+        import agent_takkub.terminal_widget as terminal_mod
+
+        exe = tmp_path / "tool.bat"
+        exe.write_text("x", encoding="utf-8")
+        opened = []
+        monkeypatch.setattr(
+            terminal_mod.QDesktopServices,
+            "openUrl",
+            lambda url: opened.append(url.toLocalFile()) or True,
+        )
+        pane = self._pane(tmp_path / "proj")
+        terminal_mod.TerminalWidget._on_open_path(pane, str(exe))
+        assert [Path(p) for p in opened] == [tmp_path]
+        pane.openInEditorRequested.emit.assert_not_called()
 
 
 class TestStripOsc52:

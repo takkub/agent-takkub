@@ -7,6 +7,7 @@ panes finishing at once can't race the same counters or skill folder.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import shutil
 import threading
@@ -66,8 +67,15 @@ class RunRecord:
 Notify = Callable[[str, str], None]  # (project_ns, one-line summary)
 
 
+_run_seq = itertools.count()
+
+
 def _run_id(kind: str) -> str:
-    return f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}-{int(time.time() * 1000) % 1000:03d}"
+    """Unique per process even inside one millisecond: a skipped run and the
+    parked episode retried right after it got the same id on a fast machine,
+    and the second run's lesson was dropped (Ubuntu CI, 2.3.9)."""
+    ms = int(time.time() * 1000) % 1000
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}-{ms:03d}{next(_run_seq) % 100:02d}"
 
 
 def _runs_dir(project_ns: str) -> Path:

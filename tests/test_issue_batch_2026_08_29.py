@@ -1071,8 +1071,8 @@ class TestQuotaPolicyAndExclude791_798:
             auto_resume, "effective_quota_exclude_providers", lambda proj: {"codex"}
         )
         monkeypatch.setattr(
-            "agent_takkub.limit_autoresume.confirm_verdict_for_provider",
-            lambda prov, cfg: (
+            "agent_takkub.limit_autoresume.cached_verdict_for_provider",
+            lambda prov: (
                 "confirmed" if prov == "opencode" else "denied",
                 95.0 if prov == "opencode" else 10.0,
             ),

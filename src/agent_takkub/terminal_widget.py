@@ -179,7 +179,8 @@ def _resolve_open_path(
     if not s:
         return None
     try:
-        p = Path(s)
+        # `~\AppData\…` / `~/notes.md`: the CLIs print home-relative paths.
+        p = Path(s).expanduser() if s.startswith("~") else Path(s)
         if p.is_absolute():
             return p if p.exists() else None
         bases: list[Path] = []
@@ -324,28 +325,12 @@ def _osc_color_replies(text: str, tail: str, light: bool = False) -> tuple[str, 
     return "".join(replies), buf[len(buf) - min(len(buf), _OSC_COLOR_QUERY_TAIL) :]
 
 
-def _within_allowed_bases(p: Path, cwd: str | None, extra_bases: tuple[str, ...]) -> bool:
-    """True if `p` resolves to somewhere inside the pane cwd or one of the
-    allowed base dirs. Clicked paths that escape every allowed subtree (an
-    absolute path elsewhere on disk, or a `../../` traversal) are refused so a
-    pane can't lure a click onto an arbitrary file. (M3#13)
-    """
-    bases: list[Path] = []
-    if cwd:
-        bases.append(Path(cwd))
-    bases.extend(Path(b) for b in extra_bases if b)
-    try:
-        rp = p.resolve()
-    except OSError:
-        return False
-    for base in bases:
-        try:
-            rb = base.resolve()
-        except OSError:
-            continue
-        if rp == rb or rp.is_relative_to(rb):
-            return True
-    return False
+# Files the built-in text editor cannot show: hand them to the OS default app.
+_OS_OPEN_EXTS = frozenset(
+    {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico"}
+    | {".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt"}
+    | {".mp4", ".mov", ".webm", ".mkv", ".mp3", ".wav", ".zip", ".7z"}
+)
 
 
 # ── Mouse report filtering (#728) ──────────────────────────────────────────
@@ -1216,11 +1201,17 @@ class TerminalWidget(QWidget):
         resolved = _resolve_open_path(raw, self._cwd, bases)
         if resolved is None:
             self._log_link_event("open_path_miss", raw)
+            # Say so: a click that does nothing reads as a broken link. The
+            # usual cause is a path on another machine (a server's /root/…).
+            self._link_notice(f"ไม่พบไฟล์นี้ในเครื่อง: {raw.strip()}")
             return
-        # M3#13: refuse paths that escape the pane cwd / repo subtree — a pane
-        # could otherwise print a clickable absolute path to anywhere on disk.
-        if not _within_allowed_bases(resolved, self._cwd, bases):
-            self._log_link_event("open_path_outside", str(resolved))
+        # Owner decision 2026-12-21: any path that exists on this machine
+        # opens (scratchpad files, exports, other projects) — the old
+        # cwd/repo-only rule refused them without a word. What stays from
+        # M3#13 is below: an executable is never run, only revealed.
+        if resolved.is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolved)))
+            self._log_link_event("open_dir", str(resolved))
             return
         # M3#13: never hand an executable to the OS "open" verb (it would run it).
         # Reveal it in the file manager instead so the user still finds the file.
@@ -1228,18 +1219,28 @@ class TerminalWidget(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolved.parent)))
             self._log_link_event("open_path_exec_revealed", str(resolved))
             return
-        if resolved.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico"}:
+        if resolved.suffix.lower() in _OS_OPEN_EXTS:
             if QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolved))):
                 self._log_link_event("open_image", str(resolved))
             else:
                 self._log_link_event("open_image_failed", str(resolved))
-                QMessageBox.warning(self, "เปิดรูปไม่ได้", f"โปรแกรมดูรูปเปิดไฟล์นี้ไม่ได้:\n{resolved}")
+                self._link_notice(f"เครื่องนี้ไม่มีโปรแกรมเปิดไฟล์นี้: {resolved}")
             return
         # #365 phase 2: "Open in Takkub" — a clicked path opens in the
         # built-in Monaco editor (routed via AgentPane → orchestrator →
         # MainWindow's EditorHost) instead of round-tripping to an OS app.
         self.openInEditorRequested.emit(str(resolved))
         self._log_link_event("open_path", str(resolved))
+
+    def _link_notice(self, text: str) -> None:
+        """Short, non-modal note at the pointer (a modal would park spawns)."""
+        try:
+            from PyQt6.QtGui import QCursor
+            from PyQt6.QtWidgets import QToolTip
+
+            QToolTip.showText(QCursor.pos(), text, self, self.rect(), 4000)
+        except Exception:
+            pass
 
     def _log_link_event(self, kind: str, value: str) -> None:
         """One JSON event like every other events.log line (#1062) — a bare
