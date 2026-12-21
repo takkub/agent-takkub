@@ -3933,9 +3933,6 @@ class SpawnEngineMixin:
         else:
             env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
         env["TAKKUB_CLI_BIN_DIR"] = bin_dir  # #642
-        from .provider_secret_hooks import cleanup_all_legacy_secret_hooks
-
-        cleanup_all_legacy_secret_hooks(env)
         # Lead gets the Lead capability token (authorises Lead-only
         # takkub CLI commands) instead of a per-pane teammate token —
         # mirrors the claude branch below (#101).

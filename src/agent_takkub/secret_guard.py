@@ -7,17 +7,23 @@ import re
 from pathlib import Path, PurePosixPath
 
 _READ_COMMAND = re.compile(
-    r"(?:^|[\s;&|\"'])(?:cat|type|get-content|gc|head|tail|grep|rg|sed|awk|"
-    r"select-string|more|less|bat)(?=\s)",
+    r"(?:^|[\s;&|\"'(`{])(?P<name>cat|type|get-content|gc|head|tail|grep|rg|sed|awk|"
+    r"select-string|sls|more|less|bat)(?=\s)",
     re.IGNORECASE,
 )
 _ENV_DUMP = re.compile(
-    r"\b(?:docker\s+compose|docker-compose)\s+(?:[^;&|\r\n]*?\s)?config\b"
-    r"|(?P<exec>\bdocker\s+exec\s+[^;&|\r\n]*?\b(?:printenv|env)(?=\s|$))",
+    # Global options (`docker --context x compose`) and `.exe` still match.
+    r"\b(?:docker(?:\.exe)?\s+(?:[^;&|\r\n]*?\s)?compose|docker-compose(?:\.exe)?)"
+    r"\s+(?:[^;&|\r\n]*?\s)?config\b"
+    r"|(?P<exec>\bdocker(?:\.exe)?\s+(?:[^;&|\r\n]*?\s)?exec\s+"
+    r"[^;&|\r\n]*?\b(?:printenv|env)(?=\s|$))",
     re.IGNORECASE,
 )
 _TOKEN = re.compile(r""""([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"'<>;&|]+)""")
 DENIAL_REASON = "Use a redacted view of the credentials file."
+READ_COMMAND_REASON = "Blocked sub-command `{name}`: it would display a credentials file. "
+# Claude Code's shell tools; the PreToolUse matcher in hook_wiring lists the same.
+SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 # Fixed texts only: a denial must never echo arguments, paths or values.
 COMPOSE_CONFIG_REASON = (
     "Blocked sub-command `docker compose config`: it can print resolved environment "
@@ -40,6 +46,11 @@ _NULL_REDIRECTS = re.compile(
     r"(?:\s+(?:[12&]?>{1,2}\s*(?:/dev/null|\$null|nul)|2>&1))+\s*$", re.IGNORECASE
 )
 _WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|[^\s"']+)+""")
+# One quoted string or one bare run: `".e"nv` is neither, so it is refused.
+_PLAIN_WORD = re.compile(r""""[^"]*"|'[^']*'|[^\s"']+""")
+# Expansion, globbing and redirection make the shell see other words than we do.
+_SHELL_EXPANSION = re.compile(r"[$*?\[\]{}~<>()!]")
+_QUOTED = re.compile(r""""(?:\\.|[^"\\])*"|'[^']*'""", re.DOTALL)
 _COMPOSE_VALUE_OPTIONS = {
     "-f",
     "--file",
@@ -119,12 +130,17 @@ def _safe_compose_config(segment: str, cwd: str | None, patterns: tuple[str, ...
     # Comments and escaped quotes make shells split words differently from _WORD.
     if "#" in segment or re.search(r"""\\["']""", segment):
         return False
-    words = _WORD.findall(_NULL_REDIRECTS.sub("", segment))
+    segment = _NULL_REDIRECTS.sub("", segment)
+    if _SHELL_EXPANSION.search(segment):
+        return False
+    words = _WORD.findall(segment)
+    if not all(_PLAIN_WORD.fullmatch(word) for word in words):
+        return False
     if words[:1] == ["rtk"]:
         words = words[1:]
-    if words[:1] == ["docker-compose"]:
+    if words[:1] in (["docker-compose"], ["docker-compose.exe"]):
         words = words[1:]
-    elif words[:2] == ["docker", "compose"]:
+    elif words[:1] in (["docker"], ["docker.exe"]) and words[1:2] == ["compose"]:
         words = words[2:]
     else:
         return False
@@ -141,7 +157,8 @@ def _safe_compose_config(segment: str, cwd: str | None, patterns: tuple[str, ...
         if option in {"-f", "--file"}:
             path = value.strip("\"'")
             # stdin compose content is unchecked and `--images` would print it.
-            if path in {"-", "/dev/stdin"} or _protected(path, cwd, patterns):
+            device = path.replace("\\", "/").casefold().startswith(("/dev/", "/proc/"))
+            if path == "-" or device or _protected(path, cwd, patterns):
                 return False
     else:
         return False
@@ -149,9 +166,31 @@ def _safe_compose_config(segment: str, cwd: str | None, patterns: tuple[str, ...
     return bool(flags & _SAFE_CONFIG_FLAGS) and flags <= _SAFE_CONFIG_FLAGS | {"--no-interpolate"}
 
 
+def _only_mentioned(command: str, spans: list[tuple[int, int]], match: re.Match) -> bool:
+    """The match is literal text handed to `takkub ...` or `git commit` (a
+    report or a commit message), which neither runs it nor prints a file."""
+    for start, end in spans:
+        if not start <= match.end() <= end:
+            continue
+        segment = command[start:end]
+        words = _WORD.findall(segment)
+        if words[:1] == ["rtk"]:
+            words = words[1:]
+        if words[:1] != ["takkub"] and words[:2] != ["git", "commit"]:
+            return False
+        for quoted in _QUOTED.finditer(segment):
+            if start + quoted.start() <= match.start() and match.end() <= start + quoted.end():
+                text = quoted.group()
+                return text[0] == "'" or not re.search(r"[$`]", text)
+        return False
+    return False
+
+
 def _env_dump_reason(command: str, cwd: str | None, patterns: tuple[str, ...]) -> str | None:
     spans = _segments(command)
     for match in _ENV_DUMP.finditer(command):
+        if _only_mentioned(command, spans, match):
+            continue
         if match.group("exec"):
             return DOCKER_EXEC_ENV_REASON
         if not any(
@@ -172,27 +211,28 @@ def explain_credential_read(
     tool: str, inputs: dict, cwd: str | None, patterns: tuple[str, ...]
 ) -> str | None:
     """Why this tool call would display credentials, or None to allow it."""
-    if tool in {"Read", "read_file", "read"} or tool.startswith("mcp__filesystem__read_"):
-        path = (
-            inputs.get("file_path")
-            or inputs.get("filePath")
-            or inputs.get("path")
-            or inputs.get("Path")
-        )
+    if tool == "Read":
+        path = inputs.get("file_path")
         if isinstance(path, str) and path and _protected(path, cwd, patterns):
             return DENIAL_REASON
         return None
-    if tool not in {"Bash", "Shell", "shell", "bash", "run_command", "exec_command"}:
+    if tool not in SHELL_TOOLS:
         return None
-    command = inputs.get("command") or inputs.get("CommandLine")
+    command = inputs.get("command")
     if not isinstance(command, str):
         return None
     reason = _env_dump_reason(command, cwd, patterns)
     if reason:
         return reason
+    spans = _segments(command)
     for match in _READ_COMMAND.finditer(command):
-        for token in _TOKEN.finditer(command, match.end()):
+        if _only_mentioned(command, spans, match):
+            continue
+        # Only this simple command's own arguments are what it would print.
+        end = next((e for s, e in spans if s <= match.end() <= e), len(command))
+        for token in _TOKEN.finditer(command, match.end(), end):
             value = next(part for part in token.groups() if part is not None)
             if _protected(value, cwd, patterns):
-                return DENIAL_REASON
+                name = match.group("name").lower()
+                return READ_COMMAND_REASON.format(name=name) + DENIAL_REASON
     return None

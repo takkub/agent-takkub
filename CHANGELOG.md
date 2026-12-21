@@ -4,6 +4,17 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.3.10] - 2026-12-21
+
+### แก้ไข
+
+- เปลี่ยนไอคอนเดสก์ท็อป หน้าต่าง และแถบงานเป็นรูปพื้นหลังโปร่งใส ชอร์ตคัต Windows ใช้ตำแหน่งไอคอนตามเวอร์ชันเพื่อให้ Explorer โหลดรูปใหม่หลังอัปเดต
+- Claude `secret_guard` ปิดทางหลบที่ค้างจากรอบ #1102: `docker.exe compose config`, `docker --context … compose config`/`exec … env`, `-f /dev/fd/0` และ `/proc/self/fd/0`, ค่า option ที่มีตัวแปร glob brace `~` หรือ quote ผสม (`".e"nv`), และ `$(cat .env)` / backtick ที่เดิมไม่ถูกจับ
+- PowerShell tool ของ Claude ผ่าน guard ชุดเดียวกับ Bash แล้ว (เดิมไม่มี hook เลย จึงอ่านไฟล์ลับผ่าน `Get-Content` ได้)
+- ข้อความ denial ของคำสั่งอ่านไฟล์ระบุคำสั่งย่อยที่ติด (เช่น `grep`) และตรวจเฉพาะ argument ของคำสั่งนั้น ไม่กวาดข้าม `&&`/`;` · ข้อความในโน้ตของ `takkub done`/`git commit -m` ที่แค่เอ่ยถึงคำสั่งต้องห้ามไม่ถูกบล็อกอีก
+- การล้าง hook ค้างของ v2.3.3 ทำครั้งเดียวตอนเปิด cockpit (นอก main thread) ไม่สแกนซ้ำทุกครั้งที่ spawn pane และไม่ทิ้ง `"hooks": {}` ว่างไว้ในไฟล์
+- ข้อจำกัด: guard นี้มีเฉพาะ Claude Code (provider อื่นไม่มี PreToolUse hook) · คำสั่งต้องห้ามที่อยู่ใน heredoc ยังถูกบล็อก ให้เขียนไฟล์ด้วย Write tool แทน
+
 ## [v2.3.9] - 2026-12-21
 
 ### เพิ่ม

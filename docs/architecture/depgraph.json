@@ -4360,10 +4360,9 @@
         "agent_takkub.user_profile"
       ],
       "imported_by": [
-        "agent_takkub.app",
-        "agent_takkub.spawn_engine"
+        "agent_takkub.app"
       ],
-      "fan_in": 2,
+      "fan_in": 1,
       "fan_out": 2
     },
     {
@@ -6073,7 +6072,6 @@
         "agent_takkub.provider_bootstrap",
         "agent_takkub.provider_config",
         "agent_takkub.provider_models",
-        "agent_takkub.provider_secret_hooks",
         "agent_takkub.provider_spec",
         "agent_takkub.pty_session",
         "agent_takkub.response_language",
@@ -6100,7 +6098,7 @@
         "agent_takkub.remote.api"
       ],
       "fan_in": 3,
-      "fan_out": 56
+      "fan_out": 55
     },
     {
       "module": "agent_takkub.spawn_gate",

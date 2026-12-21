@@ -6004,8 +6004,9 @@ def cmd_guard(_: argparse.Namespace) -> dict:
             pass
         tool_name = str(payload.get("tool_name") or "")
         from .pane_guard import normalise_role
+        from .secret_guard import SHELL_TOOLS
 
-        if tool_name in {"Read", "Bash", "exec_command"} and isinstance(tool_input, dict):
+        if tool_name in {"Read", *SHELL_TOOLS} and isinstance(tool_input, dict):
             from .pane_guard import Verdict
             from .secret_guard import explain_credential_read, project_secret_paths
 
@@ -6059,7 +6060,7 @@ def cmd_guard(_: argparse.Namespace) -> dict:
                         _log_guard_denied(role, f"{tool_name} {file_path}", verdict)
                         _notify_lead_of_guard_block(role, verdict)
                         return {"ok": True, "msg": "", "exit_code": 2}
-            elif tool_name == "Bash" or not tool_name:
+            elif tool_name in SHELL_TOOLS or not tool_name:
                 from .pane_guard import evaluate_instance_guard, is_instance_guard_candidate
 
                 is_inst_candidate = is_instance_guard_candidate(command)

@@ -76,9 +76,9 @@ def _drop_commands(holder: dict, event: str, command: str) -> bool:
 
 
 def cleanup_all_legacy_secret_hooks(env: Mapping[str, str] | None = None) -> None:
-    """Clean every provider, not just the one being spawned. Runs at cockpit
-    boot and on spawn; `takkub _secret-guard` stays an allow-all stub for any
-    leftover this cannot reach."""
+    """Clean every provider. Runs once at cockpit boot, off the Qt thread;
+    `takkub _secret-guard` stays an allow-all stub for any leftover this
+    cannot reach (a home added later)."""
     env = os.environ if env is None else env
     for provider in ("codex", "gemini", "cursor", "opencode"):
         try:
@@ -120,7 +120,7 @@ def _strip_hook(provider: str, path: Path) -> None:
     event = "preToolUse" if provider == "cursor" else "PreToolUse"
     if not _drop_commands(holder, event, f"takkub _secret-guard {provider}"):
         return
-    if provider == "gemini" and not holder:
+    if not holder:
         del config[key]
 
     with NamedTemporaryFile(

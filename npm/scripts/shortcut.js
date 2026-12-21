@@ -36,7 +36,13 @@ function createWindows() {
     "$sc.Arguments = '-m agent_takkub'",
     `$sc.WorkingDirectory = ${psStr(workdir)}`,
   ];
-  if (fs.existsSync(ico)) lines.push(`$sc.IconLocation = ${psStr(ico)}`);
+  if (fs.existsSync(ico)) {
+    // Explorer caches icons by path. Point upgrades at a new file name.
+    const { version } = require('../../package.json');
+    const versionedIcon = iconAsset(`icon-${version}.ico`);
+    fs.copyFileSync(ico, versionedIcon);
+    lines.push(`$sc.IconLocation = ${psStr(versionedIcon)}`);
+  }
   lines.push("$sc.Description = 'agent-takkub dev team cockpit'");
   lines.push('$sc.Save()');
 

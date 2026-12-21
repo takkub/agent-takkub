@@ -133,3 +133,4 @@ graphify-out/
 # `src/agent_takkub/core/providers/` (already-tracked files kept working, so it
 # only surfaced when `git add` refused a change in there).
 /providers/
+assets/icon-*.ico

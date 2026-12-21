@@ -83,6 +83,13 @@ def _payload(command: str, cwd: str | None = None) -> dict:
         ("Bash", {"command": 'Get-Content "deploy/targets/site4/deploy.config.ps1"'}),
         ("Bash", {"command": "head .env.prod"}),
         ("Bash", {"command": "docker compose config"}),
+        ("PowerShell", {"command": "Get-Content .env.prod"}),
+        ("PowerShell", {"command": "docker.exe compose config"}),
+        ("Bash", {"command": "docker --context prod compose config"}),
+        ("Bash", {"command": "docker --context prod exec app env"}),
+        ("Bash", {"command": 'takkub done "x" && cat .env'}),
+        ("Bash", {"command": 'takkub done "$(cat .env)"'}),
+        ("Bash", {"command": "git -c core.pager='cat .env' log"}),
     ],
 )
 def test_secret_read_guard(monkeypatch, tool, inputs) -> None:
@@ -115,6 +122,10 @@ _PREFIX = (
         f"{_COMPOSE} config --quiet --no-interpolate 2>&1 | tail -5",
         f"{_COMPOSE} config --images; {_COMPOSE} config --services",
         "docker-compose config --volumes >/dev/null && echo ok",
+        'docker.exe compose -f "C:\\proj\\compose.yml" config -q',
+        # Text that only mentions a blocked command is not a command.
+        'takkub done "ran docker compose config then cat .env.example"',
+        "echo done && grep -n name package.json; ls .env.example",
     ],
 )
 def test_compose_validation_without_secrets_is_allowed(monkeypatch, tail) -> None:
@@ -140,6 +151,14 @@ def test_compose_validation_without_secrets_is_allowed(monkeypatch, tail) -> Non
         r"docker compose -p \' config #\' config -q",
         'docker compose -p <#"#> x config #" config -q',
         "docker compose -f - --env-file .env config --images",
+        "docker compose -f /dev/fd/0 config --images",
+        "docker compose -f /proc/self/fd/0 config --images",
+        "docker compose -p {a,config,--} config -q",
+        'docker compose -f ".e"nv config -q',
+        "docker compose -f .en* config -q",
+        "docker compose -f $F config -q",
+        "docker compose -f <(cat x) config --images",
+        "docker --context prod compose config -q",
         'bash -c "true; docker compose config -q"',
         "docker compose config -q && cat .env",
         "docker compose config -q && docker exec app printenv",
@@ -153,11 +172,20 @@ def test_compose_config_that_may_leak_is_denied(monkeypatch, capsys, tail) -> No
         assert leaked not in err
 
 
+def test_commit_message_that_mentions_a_blocked_command_is_allowed() -> None:
+    from agent_takkub.secret_guard import explain_credential_read
+
+    command = "git commit -m 'docker exec app printenv and cat .env are blocked'"
+    assert explain_credential_read("Bash", {"command": command}, None, ()) is None
+    assert explain_credential_read("Bash", {"command": command + "; cat .env"}, None, ())
+
+
 @pytest.mark.parametrize(
     ("command", "named"),
     [
         (f"{_COMPOSE} config", ("`docker compose config`", "--quiet", "--images")),
         ("docker exec app printenv", ("`docker exec ... env/printenv`",)),
+        ("true && grep KEY .env.prod", ("`grep`", "redacted view")),
     ],
 )
 def test_denial_names_the_blocked_sub_command(monkeypatch, capsys, command, named) -> None:
