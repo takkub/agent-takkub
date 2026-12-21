@@ -517,13 +517,33 @@ _IMAGE_SUFFIXES = {
 _IMAGE_PATH_QUOTES = "\"'`"
 
 
+_IMAGE_ROOTS_TTL_S = 60.0
+_image_roots_cache: tuple[float, tuple[str, ...], list[Path]] | None = None
+
+
 def _image_roots() -> list[Path]:
+    """Allowed roots, cached for a minute per project list: resolving two
+    paths for every project on each `/api/image` request stalled the Qt
+    thread for seconds at a time (installed log 2026-12-19..21: 45 stalls,
+    ~170 s)."""
+    global _image_roots_cache
+    names = (str(_config.RUNTIME_DIR), *_config.list_project_names())
+    cached = _image_roots_cache
+    now = time.monotonic()
+    if cached is not None and cached[1] == names and now - cached[0] < _IMAGE_ROOTS_TTL_S:
+        return list(cached[2])
+    roots = _resolve_image_roots(names[1:])
+    _image_roots_cache = (now, names, roots)
+    return list(roots)
+
+
+def _resolve_image_roots(names: tuple[str, ...]) -> list[Path]:
     roots: list[Path] = []
     try:
         roots.append(_config.RUNTIME_DIR.resolve())
     except OSError:
         pass
-    for name in _config.list_project_names():
+    for name in names:
         cwd = _config.lead_cwd(name)
         if cwd:
             try:

@@ -306,11 +306,11 @@ def test_digest_line_carries_a_queued_time_stamp(
     assert "ago" in prefix or ":" in prefix
 
 
-def test_item_already_pulled_via_inbox_collapses_in_digest(
+def test_digest_of_only_already_read_items_does_not_wake_lead(
     orch: Orchestrator, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#241 option A: a report Lead already read via `takkub inbox` must not
-    be re-pasted verbatim once the digest window flushes it out too."""
+    """#1115: a digest holding nothing but reports Lead already read through
+    `takkub inbox` cost the Lead a whole turn for zero content — skip it."""
     monkeypatch.setenv("TAKKUB_INBOX_DIGEST_MS", "60000")
     timers: list[tuple[int, object]] = []
     lead = orch._panes_by_project[PROJECT]["lead"]
@@ -324,42 +324,33 @@ def test_item_already_pulled_via_inbox_collapses_in_digest(
         orch.inbox_report(project=PROJECT)
         timers[0][1]()
 
-    written = _written(lead.session)
-    assert "secret detail Lead already saw" not in written
-    assert "อ่านแล้วผ่าน takkub inbox" in written
-    assert "[backend]" in written
+    assert lead.session.write.call_count == 0
+    assert (PROJECT, "backend") not in getattr(orch, "_done_unread", {})
 
 
-def test_repeated_identical_already_read_digest_is_suppressed(
+def test_already_read_item_collapses_next_to_a_new_one(
     orch: Orchestrator, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#604: the same fully-"already read" batch getting re-queued a second
-    time (e.g. a retry/requeue path re-arming the debounce) must not produce
-    a second, content-free digest turn — only the first collapse is useful."""
+    """#241/#1115: mixed batch — the read report collapses to one line, the
+    unread one is delivered in full, in a single digest."""
     monkeypatch.setenv("TAKKUB_INBOX_DIGEST_MS", "60000")
     timers: list[tuple[int, object]] = []
     lead = orch._panes_by_project[PROJECT]["lead"]
-    body = "[backend done] secret detail Lead already saw"
 
     with patch(
         "agent_takkub.lead_inbox.QTimer.singleShot",
         side_effect=lambda ms, callback: timers.append((ms, callback)),
     ):
-        orch._notify_lead(PROJECT, body)
+        orch._notify_lead(PROJECT, "[backend done] secret detail Lead already saw")
         orch.inbox_report(project=PROJECT)
-        timers[0][1]()
-
-    calls_after_first = lead.session.write.call_count
-    assert calls_after_first > 0
-
-    with patch(
-        "agent_takkub.lead_inbox.QTimer.singleShot",
-        side_effect=lambda ms, callback: timers.append((ms, callback)),
-    ):
-        orch._notify_lead(PROJECT, body)  # re-queued, identical, already read
+        orch._notify_lead(PROJECT, "[frontend done] fresh unread report")
         timers[-1][1]()
 
-    assert lead.session.write.call_count == calls_after_first
+    written = _written(lead.session)
+    assert "secret detail Lead already saw" not in written
+    assert "[backend] (อ่านแล้วผ่าน takkub inbox" in written
+    assert "fresh unread report" in written
+    assert written.count("Lead Inbox Digest") == 1
 
 
 def test_item_not_pulled_via_inbox_renders_full_body(

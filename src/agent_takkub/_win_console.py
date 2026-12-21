@@ -65,7 +65,17 @@ def gate_popen_kwargs() -> dict[str, object]:
         return {"creationflags": SUBPROCESS_NO_WINDOW | below_normal}
     import os
 
-    return {"preexec_fn": lambda: os.nice(10)}
+    def _lower_priority() -> None:
+        # A sandbox may forbid changing priority (#1113: a codex Lead's
+        # workspace-write sandbox). An exception here aborts the whole
+        # spawn with "Exception occurred in preexec_fn", so run the child
+        # at normal priority instead.
+        try:
+            os.nice(10)
+        except OSError:
+            pass
+
+    return {"preexec_fn": _lower_priority}
 
 
 # Every window class that can host a console on Windows. `ConsoleWindowClass`

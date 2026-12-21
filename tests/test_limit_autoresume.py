@@ -1533,6 +1533,9 @@ class TestReroutePaneToProvider:
             suppress_pipeline=True,
             suppress_auto_chain=True,
             keep_queue=True,
+            # #1115: no "use progress instead of done" advice for a close the
+            # cockpit itself makes.
+            suppress_live_children_warning=True,
         )
         o.spawn.assert_called_once()
         assert o.spawn.call_args.kwargs["cwd"] == "C:/work/api"

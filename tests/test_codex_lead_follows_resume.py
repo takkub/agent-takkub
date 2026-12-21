@@ -64,17 +64,34 @@ def test_newest_written_rollout_wins_when_two_are_open(monkeypatch, tmp_path):
 
     old = rollout("rollout-old.jsonl", "old", 60)
     new = rollout("rollout-new.jsonl", "new", 0)
-    proc = types.SimpleNamespace(
-        open_files=lambda: [
-            types.SimpleNamespace(path=str(old)),
-            types.SimpleNamespace(path=str(new)),
-        ],
-        children=lambda recursive=False: [],
-    )
-    import psutil
-
-    monkeypatch.setattr(psutil, "Process", lambda _pid: proc)
+    monkeypatch.setattr(notify, "_probe_open_rollouts", lambda _pid: [str(old), str(new)])
     assert notify._open_codex_rollout(1) == ("new", "C:/proj")
+
+
+def test_probe_finds_a_rollout_this_process_holds_open(tmp_path):
+    """The real probe, run as its own process, sees a rollout we keep open."""
+    path = tmp_path / "rollout-live.jsonl"
+    path.write_text("{}\n", encoding="utf-8")
+    with path.open("a", encoding="utf-8"):
+        found = notify._probe_open_rollouts(os.getpid())
+    assert [os.path.basename(p) for p in found] == ["rollout-live.jsonl"]
+    assert notify._probe_open_rollouts(-1) == []
+
+
+def test_cockpit_process_never_scans_open_files_itself():
+    """#1118: the scan freezes every thread of the caller, so it lives only in
+    the standalone probe script."""
+    import pathlib
+
+    import agent_takkub
+
+    root = pathlib.Path(agent_takkub.__file__).parent
+    offenders = [
+        str(p.relative_to(root))
+        for p in root.rglob("*.py")
+        if p.name != "rollout_probe.py" and ".open_files(" in p.read_text(encoding="utf-8")
+    ]
+    assert offenders == []
 
 
 def test_live_lookup_runs_off_the_ui_thread_and_is_cached(monkeypatch):

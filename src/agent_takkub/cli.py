@@ -806,6 +806,13 @@ def cmd_assign(args: argparse.Namespace) -> dict:
     if role.split("#", 1)[0] == "reviewer":
         role = {"e2e": "qa", "ui": "critic"}.get(getattr(args, "mode", None) or "", role)
 
+    # #1120: stdin can be read once. Read it here so the ladder checks the
+    # real task text instead of trying to open a file named "-".
+    if getattr(args, "task_file", None) == "-" and not getattr(args, "task", None):
+        args.task, args.task_file = sys.stdin.read(), None
+    elif getattr(args, "task", None) == "-" and getattr(args, "task_file", None) is None:
+        args.task = sys.stdin.read()
+
     def read_task() -> str:
         task_file = getattr(args, "task_file", None)
         if task_file:

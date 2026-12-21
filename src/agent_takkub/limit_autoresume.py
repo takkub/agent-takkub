@@ -1277,6 +1277,10 @@ class AutoResumeMixin:
             "suppress_pipeline": True,
             "suppress_auto_chain": True,
             "keep_queue": True,
+            # #1115: the cockpit is the one closing this pane. The warning
+            # tells Lead to "use `takkub progress` instead of `done`", which
+            # is wrong here — the reroute notice above already says why.
+            "suppress_live_children_warning": True,
         }
         if is_lead:
             # #699: Lead is close-protected (`close()` ignores it without

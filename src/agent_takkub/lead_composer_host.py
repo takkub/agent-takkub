@@ -21,12 +21,12 @@ project's Lead for a pending multiple-choice question and answers it:
 from __future__ import annotations
 
 import importlib
-import threading
 import time
 from collections.abc import Callable
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
+from . import bg_pool
 from .orchestrator_text import _log_event
 from .provider_spec import PICKER_SCREEN_MARKERS, picker_question_on_screen
 
@@ -117,7 +117,11 @@ class LeadQuestionHost(QObject):
                 state = None
             self._stateReady.emit(p, state)
 
-        threading.Thread(target=_work, name="lead-question-poll", daemon=True).start()
+        # Pool, not a new thread per tick: `Thread.start()` waits for the
+        # thread to come up, and under GIL contention that wait was the
+        # single largest UI stall (installed log 2026-12-19..21: 442 stalls,
+        # ~520 s, all on this line).
+        bg_pool.submit(_work)
 
     def _apply_state(self, project: str, state) -> None:
         self._busy = False

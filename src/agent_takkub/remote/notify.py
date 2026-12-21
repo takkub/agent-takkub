@@ -616,10 +616,12 @@ def _sync_codex_lead_session(orch, project_ns: str, ps, pane) -> None:
     _bind_codex_session_by_marker(ps, project_ns, float(getattr(model, "spawn_ts", 0.0) or 0.0))
 
 
-# pid -> (checked_at, (session_id, cwd) | None). psutil.open_files() costs
-# ~65 ms per process on Windows, so it runs on a worker thread and the Qt
-# main thread only ever reads this cache.
-_LIVE_ROLLOUT_INTERVAL_S = 3.0
+# pid -> (checked_at, (session_id, cwd) | None). The open-file scan freezes
+# every thread of the process that runs it (#1118), so a worker thread starts
+# `rollout_probe.py` as a separate process and the Qt main thread only ever
+# reads this cache.
+_LIVE_ROLLOUT_INTERVAL_S = 10.0
+_ROLLOUT_PROBE_TIMEOUT_S = 20.0
 _live_rollout: dict[int, tuple[float, tuple[str, str] | None]] = {}
 _live_rollout_inflight: set[int] = set()
 _live_rollout_lock = threading.Lock()
@@ -647,25 +649,30 @@ def _refresh_live_rollout(pid: int) -> None:
             _live_rollout_inflight.discard(pid)
 
 
+def _probe_open_rollouts(pid: int) -> list[str]:
+    """Rollout paths the process tree has open, read by `rollout_probe.py` in
+    a separate process (#1118). Empty on any failure or timeout."""
+    import subprocess
+    import sys
+
+    probe = Path(__file__).with_name("rollout_probe.py")
+    try:
+        done = subprocess.run(
+            [sys.executable, str(probe), str(int(pid))],
+            capture_output=True,
+            timeout=_ROLLOUT_PROBE_TIMEOUT_S,
+            stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        paths = json.loads(done.stdout.decode("utf-8", "replace") or "[]")
+    except Exception:
+        return []
+    return [p for p in paths if isinstance(p, str)] if isinstance(paths, list) else []
+
+
 def _open_codex_rollout(pid: int) -> tuple[str, str] | None:
     """`(session_id, cwd)` of the rollout the codex process tree has open."""
-    try:
-        import psutil
-
-        root = psutil.Process(pid)
-        procs = [root, *root.children(recursive=True)]
-    except Exception:
-        return None
-    open_rollouts: list[Path] = []
-    for proc in procs:
-        try:
-            files = proc.open_files()
-        except Exception:
-            continue
-        for f in files:
-            name = Path(f.path).name
-            if name.startswith("rollout-") and name.endswith(".jsonl"):
-                open_rollouts.append(Path(f.path))
+    open_rollouts = [Path(p) for p in _probe_open_rollouts(pid)]
     # Mid-switch both conversations can be open: the one written last wins.
     for path in sorted(set(open_rollouts), key=_safe_mtime, reverse=True):
         meta = _codex_session_meta(path)

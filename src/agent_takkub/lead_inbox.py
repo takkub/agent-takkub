@@ -1024,30 +1024,39 @@ def _delayed_enter_verified(
         else 0.0
     ]
 
-    def _send_then_verify(remaining: int, busy_remaining: int) -> None:
+    def _busy_send_due(busy_remaining: int) -> bool:
+        """#1117: while the pane is busy the composer is re-checked every
+        grace tick, but the submit key is only pressed on ticks 0, 1, 2, 4,
+        then every 8th (~5 s) — 48 Enters in 30 s went into one Lead pane
+        before this. A pane that turns ready leaves this branch at once."""
+        attempt = busy_max_resends - busy_remaining
+        return attempt in (0, 1, 2, 4) or (attempt > 0 and attempt % 8 == 0)
+
+    def _send_then_verify(remaining: int, busy_remaining: int, send: bool = True) -> None:
         if pane.session is not session:
             _settled()
             return
         # #841: every retry of a correction must retain its steering intent.
         # Automatic notices may use the provider's turn-end queue key.
         _submit_key = b"\r"
-        if _busy_queue_mode_now():
+        if send and _busy_queue_mode_now():
             if steer:
                 _log_verify_decision(
                     "busy_steer_enter", session=session, payload=payload, is_ready=False
                 )
             else:
                 _submit_key = _busy_queue_key_bytes()
-        _safe_session_write(
-            pane.session,
-            _submit_key,
-            priority=WritePriority.CONTROL,
-            kind="control",
-            delivery_id=delivery_id,
-            session_generation=session_generation,
-            expires_at=expires_at,
-            validator=validator,
-        )
+        if send:
+            _safe_session_write(
+                pane.session,
+                _submit_key,
+                priority=WritePriority.CONTROL,
+                kind="control",
+                delivery_id=delivery_id,
+                session_generation=session_generation,
+                expires_at=expires_at,
+                validator=validator,
+            )
 
         def _verify(
             render_waits: int = _RENDER_WAIT_MAX, stall_grace: int = _STALL_DEFER_MAX
@@ -1137,16 +1146,18 @@ def _delayed_enter_verified(
                     return
                 if _busy_queue_mode_now():
                     if busy_remaining > 0:
-                        _log_verify_decision(
-                            "resend_busy_queue",
-                            session=session,
-                            payload=payload,
-                            is_ready=False,
-                            shows_pending=True,
-                        )
-                        if on_resend is not None:
-                            on_resend(busy_remaining)
-                        _send_then_verify(remaining, busy_remaining - 1)
+                        _due = _busy_send_due(busy_remaining)
+                        if _due:
+                            _log_verify_decision(
+                                "resend_busy_queue",
+                                session=session,
+                                payload=payload,
+                                is_ready=False,
+                                shows_pending=True,
+                            )
+                            if on_resend is not None:
+                                on_resend(busy_remaining)
+                        _send_then_verify(remaining, busy_remaining - 1, send=_due)
                         return
                     # Queue resend budget exhausted and the confirm never
                     # appeared — the pasted message is still an unsubmitted
@@ -1175,16 +1186,18 @@ def _delayed_enter_verified(
                         _pending_input = False
 
                 if _pending_input and busy_remaining > 0:
-                    _log_verify_decision(
-                        "resend_busy_pending",
-                        session=session,
-                        payload=payload,
-                        is_ready=False,
-                        shows_pending=True,
-                    )
-                    if on_resend is not None:
-                        on_resend(busy_remaining)
-                    _send_then_verify(remaining, busy_remaining - 1)
+                    _due = _busy_send_due(busy_remaining)
+                    if _due:
+                        _log_verify_decision(
+                            "resend_busy_pending",
+                            session=session,
+                            payload=payload,
+                            is_ready=False,
+                            shows_pending=True,
+                        )
+                        if on_resend is not None:
+                            on_resend(busy_remaining)
+                    _send_then_verify(remaining, busy_remaining - 1, send=_due)
                     return
 
                 if _pending_input:
@@ -1230,6 +1243,24 @@ def _delayed_enter_verified(
             # near-universal under concurrent multi-project load (the visible
             # "เบิ้ลตามจำนวนโปรเจค"). Decide with a structural signal instead of
             # the ambiguous box state.
+            if (
+                payload is not None
+                and not _can_repaste
+                and session.shows_pending_input(content_fragment) is False
+            ):
+                # #1117: nothing is sitting in the composer and this caller
+                # never repastes, so another Enter has nothing to submit — it
+                # can only land on whatever the pane's owner types next.
+                # (Every peer message used to burn all its resends here.)
+                _log_verify_decision(
+                    "settled_ready_empty",
+                    session=session,
+                    payload=payload,
+                    is_ready=True,
+                    shows_pending=False,
+                )
+                _settled()
+                return
             if _can_repaste and not session.shows_pending_input(content_fragment):
                 # Did claude produce ANY output since we pasted? A paste that
                 # landed renders a placeholder / streams a reply (timestamp
@@ -4733,20 +4764,16 @@ class LeadInboxMixin:
             if self._provenance_stale(project_ns, role, item_pane_token, queued_ts=item_ts):
                 line = f"{_STALE_ORIGIN_BANNER.format(role=role)}\n{line}"
             lines.append(line)
-        item_fingerprints = tuple(_notice_fingerprint(_unwrap_notice_item(e)[0]) for e in items)
-        last_sent = getattr(self, "_last_digest_fingerprints", {})
-        if not any_new and not trailing_body and last_sent.get(project_ns) == item_fingerprints:
-            # #604: a batch that fully collapsed to "อ่านแล้ว" the FIRST time
-            # is still useful (#241 confirms Lead already saw it) — but the
-            # exact same already-announced batch getting re-queued (a
-            # retry/requeue re-arming this debounce) produced 3 identical "1
-            # update" digests 8 minutes apart with zero new content. Only
-            # suppress the literal repeat, not every all-collapsed digest.
-            _log_event("lead_inbox_digest_skipped_repeat", project=project_ns, count=len(items))
+        if not any_new and not trailing_body:
+            # #1115: every item was already read through `takkub inbox` /
+            # `takkub wait`, so the digest would be nothing but "อ่านแล้ว"
+            # lines. Pasting it still costs the Lead a whole turn (a codex
+            # Lead answered dozens of these overnight). Clear the unread
+            # markers the paste would have cleared and stay silent.
+            for entry in items:
+                self._mark_done_notices_delivered(project_ns, _unwrap_notice_item(entry)[0])
+            _log_event("lead_inbox_digest_skipped_read", project=project_ns, count=len(items))
             return False
-        if not hasattr(self, "_last_digest_fingerprints"):
-            self._last_digest_fingerprints = {}
-        self._last_digest_fingerprints[project_ns] = item_fingerprints
         digest = "\n".join(
             [
                 f"📬 [Lead Inbox Digest — {len(items)} update{'s' if len(items) != 1 else ''}]",

@@ -1827,10 +1827,21 @@ class ProviderUsageStore:
 
     def get_account_usage(self, provider: str, home: Path | str) -> ProviderUsage | None:
         """Cached snapshot of the account living in *home* (cache read only)."""
-        try:
-            want = Path(home).resolve()
-        except OSError:
-            want = Path(home)
+        # Read the cache under the caller's spelling first: `resolve()` on the
+        # UI thread stalled it for seconds (installed log 2026-12-19..21: 37
+        # stalls, ~50 s, via `_meter_limit_reset_at`).
+        with self._lock:
+            hit = self._account_cache.get((provider, str(home)))
+        if hit is not None:
+            return hit
+        resolved = self.__dict__.setdefault("_resolved_homes", {})
+        want = resolved.get(str(home))
+        if want is None:
+            try:
+                want = Path(home).resolve()
+            except OSError:
+                want = Path(home)
+            resolved[str(home)] = want
         with self._lock:
             # Discovered homes are stored resolved, so the string lookup
             # nearly always hits — resolving every key on each call cost

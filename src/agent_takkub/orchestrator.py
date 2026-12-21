@@ -15900,7 +15900,7 @@ class Orchestrator(
             finally:
                 self._machine_state_writing = False
 
-        threading.Thread(target=_worker, daemon=True, name="machine-state-writer").start()
+        bg_pool.submit(_worker)  # no per-tick Thread.start() on the UI thread (#658)
 
     # ──────────────────────────────────────────────────────────────
     # idle watchdog — surface teammates that forgot to `takkub done`

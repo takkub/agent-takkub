@@ -487,6 +487,8 @@ class _SyncThread:
 @pytest.fixture
 def sync_thread(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agent_takkub.orchestrator.threading.Thread", _SyncThread)
+    # `_maybe_write_machine_state` hands its write to the shared pool.
+    monkeypatch.setattr("agent_takkub.bg_pool.submit", lambda fn, *a, **k: fn(*a, **k))
 
 
 def _bind_snapshot_helpers(fake) -> None:

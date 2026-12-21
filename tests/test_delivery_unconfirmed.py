@@ -928,7 +928,41 @@ class TestSlowBootSubmitBudget:
             f"submit gave up after {len(crs)} CRs while the pane was still "
             "booting — the small swallow budget must not bound the boot case"
         )
-        assert len(crs) >= 20  # used the generous busy budget
+        # #1117: the busy budget is spent on re-checks; Enter itself backs off
+        # (ticks 0, 1, 2, 4, then every 8th) instead of firing every tick.
+        assert 6 <= len(crs) <= 10
+        assert session.shows_pending_input.call_count >= 20  # kept watching
+
+    def test_peer_message_at_ready_with_empty_composer_sends_one_enter(
+        self, qapp, monkeypatch
+    ) -> None:
+        """#1117: a `takkub send` (repaste=False) whose target reads ready with
+        nothing left in the composer has nothing for another Enter to submit —
+        it used to burn all three resends on every single message."""
+        import agent_takkub.lead_inbox as li
+
+        monkeypatch.setattr(li.QTimer, "singleShot", staticmethod(lambda _ms, fn: fn()))
+        session = MagicMock()
+        session.is_at_ready_prompt.return_value = True
+        session.shows_pending_input.return_value = False
+        session.shows_account_pending_marker.return_value = False
+        session.seconds_since_output.return_value = 0.1
+        session.last_output_monotonic.return_value = 5.0
+        settled = []
+
+        li._delayed_enter_verified(
+            _pane(session),
+            session,
+            0,
+            payload="hello",
+            repaste=False,
+            content_fragment="hello",
+            on_settled=settled.append,
+        )
+
+        crs = [c for c in session.write.call_args_list if c.args and c.args[0] == b"\r"]
+        assert len(crs) == 1
+        assert len(settled) == 1 and settled[0].stuck_in_composer is False
 
     def test_submit_stops_once_paste_leaves_composer(self, qapp, monkeypatch) -> None:
         """Once the CR lands (composer no longer shows the paste), the boot-nudge
