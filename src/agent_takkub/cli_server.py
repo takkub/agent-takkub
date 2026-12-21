@@ -139,6 +139,14 @@ class CliServer(QObject):
         # alongside the idle-connection reaper (same 1s tick).
         self._recent_assign_fingerprints: dict[tuple[str, str, str, str], float] = {}
         self._pending_spec_assigns: set[tuple[str, str, str, str]] = set()
+        # #1122: sockets whose request is being worked on off the Qt thread
+        # (`done` collecting git facts can take over a minute). The idle
+        # reaper must not close them: the CLI then saw the connection end
+        # with no reply ("no response from orchestrator") and retried a done
+        # that was still being recorded.
+        self._awaiting_reply: set = set()
+        # (project, role) -> start time of a `done` still being collected.
+        self._done_inflight: dict[tuple[str, str], float] = {}
         # Reap idle (no newline received) connections once per second.
         self._reaper = QTimer(self)
         self._reaper.setInterval(1_000)
@@ -394,6 +402,12 @@ class CliServer(QObject):
         while self._server.hasPendingConnections():
             sock: QTcpSocket = self._server.nextPendingConnection()
             if len(self._open_connections) >= _MAX_CONNECTIONS:
+                # #1122: say why, instead of closing with no reply.
+                self._reply(
+                    sock,
+                    ok=False,
+                    msg="cockpit has too many open CLI connections; retry in a few seconds",
+                )
                 sock.disconnectFromHost()
                 sock.deleteLater()
                 continue
@@ -415,7 +429,10 @@ class CliServer(QObject):
         both unbounded read-buffer accumulation (no newline) and connection-cap
         bypass (valid frame then idle)."""
         cutoff = time.time() - _IDLE_CONNECTION_TIMEOUT_S
-        stale = [s for s, ts in list(self._open_connections.items()) if ts < cutoff]
+        awaiting = self.__dict__.get("_awaiting_reply") or ()
+        stale = [
+            s for s, ts in list(self._open_connections.items()) if ts < cutoff and s not in awaiting
+        ]
         for sock in stale:
             self._open_connections.pop(sock, None)
             try:
@@ -1579,6 +1596,24 @@ class CliServer(QObject):
                 # isinstance, not truthiness: a MagicMock orchestrator (tests)
                 # returns a truthy mock here and must stay on the inline path.
                 if (isinstance(_git_inputs, dict) and _git_inputs) or _impact_active:
+                    _done_key = (str(from_project or ""), _done_role)
+                    _inflight = self.__dict__.setdefault("_done_inflight", {})
+                    _started = _inflight.get(_done_key)
+                    if _started is not None:
+                        # #1122: a retry while the first done is still being
+                        # recorded must not report the task twice.
+                        self._reply(
+                            sock,
+                            ok=False,
+                            msg=(
+                                f"done from {_done_role} is already being recorded "
+                                f"(started {int(time.time() - _started)}s ago) - do not resend; "
+                                "check `takkub list` in a minute"
+                            ),
+                        )
+                        return
+                    _inflight[_done_key] = time.time()
+                    self.__dict__.setdefault("_awaiting_reply", set()).add(sock)
 
                     def _collect(_inp=_git_inputs, _impact=_impact_active, _proj=from_project):
                         facts = {}
@@ -1592,7 +1627,11 @@ class CliServer(QObject):
                             facts["impact_revision"] = git_revision(_impact["cwd"], _proj) or ""
                         return facts
 
-                    def _finish(facts, _sock=sock, _role=_done_role, _kw=_done_kwargs):
+                    def _finish(
+                        facts, _sock=sock, _role=_done_role, _kw=_done_kwargs, _key=_done_key
+                    ):
+                        self.__dict__.get("_done_inflight", {}).pop(_key, None)
+                        self.__dict__.get("_awaiting_reply", set()).discard(_sock)
                         try:
                             ok, msg = self._orch.done(_role, git_facts=facts, **_kw)
                         except Exception as exc:
@@ -1631,7 +1670,10 @@ class CliServer(QObject):
 
                         return git_revision(_cwd, _proj) or ""
 
+                    self.__dict__.setdefault("_awaiting_reply", set()).add(sock)
+
                     def _sa_finish(rev, _sock=sock, _role=_sa_role, _kw=_sa_kwargs):
+                        self.__dict__.get("_awaiting_reply", set()).discard(_sock)
                         try:
                             ok, msg = self._orch.subagent_done(
                                 _role,

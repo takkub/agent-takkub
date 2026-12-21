@@ -2055,8 +2055,14 @@ def cmd_done(args: argparse.Namespace) -> dict:
         resp = _send_done(note, args)
     finally:
         _response_timeout_override = None
-    if not resp.get("ok") and "timed out waiting for orchestrator response" in str(
-        resp.get("msg") or ""
+    # #1122: a connection that ends with no reply is the same unknown as a
+    # timeout — the done may already be recorded.
+    if not resp.get("ok") and any(
+        marker in str(resp.get("msg") or "")
+        for marker in (
+            "timed out waiting for orchestrator response",
+            "no response from orchestrator",
+        )
     ):
         # Not retried here: a timed-out request may still be processed once
         # the cockpit's main thread frees up, and a blind resend would report

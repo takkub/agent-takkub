@@ -535,3 +535,62 @@ def test_worktree_assign_creates_off_thread_then_assigns_with_prepared(qapp, mon
     assert call["worktree_prepared"] == (info, "")
     # #544: --base rode through worktree_assign_inputs → the off-thread create()
     assert fake_mgr.last_base_ref == "origin/release"
+
+
+# ── #1122: a slow done keeps its connection and is not recorded twice ───────
+
+
+def test_slow_done_is_not_reaped_and_a_retry_is_refused(qapp, monkeypatch) -> None:
+    import threading
+
+    from agent_takkub import cli_server as cs_mod
+
+    release = threading.Event()
+
+    class _SlowMgr:
+        def collect_done_git_facts(self, **kw):
+            release.wait(5)
+            return {"kind": "shared", "branch": "main"}
+
+    monkeypatch.setattr(wm_mod, "WorktreeManager", _SlowMgr)
+    orch = _Orch()
+    srv = CliServer(orch)
+    first, retry = _Sock(), _Sock()
+    first.disconnectFromHost = lambda: first.__dict__.__setitem__("closed", True)
+    # connected long ago — past the idle window while git facts are collected
+    srv._open_connections[first] = time.time() - cs_mod._IDLE_CONNECTION_TIMEOUT_S - 5
+
+    req = {"cmd": "done", "from": "backend", "note": "x", "auth": _PANE_TOKEN}
+    srv._dispatch(first, dict(req))
+    srv._reap_idle_connections()
+    assert "closed" not in first.__dict__
+    assert first in srv._open_connections
+
+    srv._dispatch(retry, dict(req))
+    assert b"already being recorded" in retry.written
+
+    release.set()
+    _pump(qapp, lambda: bool(orch.done_calls))
+    assert len(orch.done_calls) == 1
+    assert b"done ok" in first.written
+    assert first not in srv._awaiting_reply and not srv._done_inflight
+
+
+def test_done_connection_closed_without_reply_saves_the_note(monkeypatch, tmp_path) -> None:
+    import argparse
+
+    from agent_takkub import cli
+
+    monkeypatch.setattr(
+        cli,
+        "_send_done",
+        lambda note, args: {
+            "ok": False,
+            "msg": "no response from orchestrator",
+        },
+    )
+    monkeypatch.setattr(cli, "_verify_before_done", lambda note, args: None)
+    monkeypatch.setattr(cli, "_save_done_outbox", lambda note: tmp_path / "saved.md")
+    resp = cli.cmd_done(argparse.Namespace(note="งานเสร็จ", note_file=None))
+    assert not resp["ok"]
+    assert "saved.md" in resp["msg"] and "takkub list" in resp["msg"]

@@ -642,6 +642,11 @@ _CODEX_TASK_NOTICE = PROVIDER_REGISTRY["codex"].task_notice_preamble
 # message latency stay snappy.
 _PASTE_ENTER_DELAY_MS = 800
 _TYPING_ENTER_DELAY_MS = 200
+# #1121, live codex-cli 0.179 on Windows ConPTY (2026-12-21): a typed write of
+# up to 60 chars submits with the 200 ms Enter; 100 and 125 chars do not (the
+# Enter becomes a newline); 130-199 chars submit at 500-1000 ms. Anything
+# longer than this many chars waits the paste delay instead.
+_TYPING_FAST_MAX_CHARS = 40
 # Extra delay per KB of bracketed-paste payload. A very large paste renders
 # its `[Pasted text]` placeholder slower than the fixed 800 ms window, so the
 # submit \r can land mid-render and be swallowed as a soft newline (issue #22).
@@ -1764,6 +1769,11 @@ def _enter_delay_ms(payload: str) -> int:
     render their placeholder, and an Enter sent before the render completes is
     consumed inside the paste buffer instead of submitting (issue #22)."""
     if not payload.startswith(_PASTE_START):
+        # #1121: a typed write this long is still being read as a paste burst
+        # 200 ms later, and codex turns an Enter inside the burst into a
+        # newline — the message stays in the composer unsent.
+        if len(payload) > _TYPING_FAST_MAX_CHARS:
+            return _PASTE_ENTER_DELAY_MS
         return _TYPING_ENTER_DELAY_MS
     kb = len(payload.encode("utf-8")) // 1024
     return min(_PASTE_ENTER_DELAY_MS + kb * _PASTE_PER_KB_DELAY_MS, _PASTE_MAX_ENTER_DELAY_MS)

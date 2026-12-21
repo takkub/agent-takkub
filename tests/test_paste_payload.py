@@ -139,10 +139,11 @@ class TestEnterDelay:
         assert _enter_delay_ms("") == _TYPING_ENTER_DELAY_MS
 
     def test_long_unwrapped_payload_uses_typing_delay(self) -> None:
-        # A long payload that *wasn't* wrapped (e.g. caller bypassed
-        # `_paste_payload`) should still get the typing delay — the
-        # decision is based on the actual escape prefix, not length.
-        assert _enter_delay_ms("x" * 5_000) == _TYPING_ENTER_DELAY_MS
+        # #1121: a long payload that *wasn't* wrapped still arrives as a
+        # burst, so it waits the paste base delay (no per-KB scaling — that
+        # is for a wrapped paste's placeholder render).
+        assert _enter_delay_ms("x" * 5_000) == _PASTE_ENTER_DELAY_MS
+        assert _enter_delay_ms("x" * 20) == _TYPING_ENTER_DELAY_MS
 
     def test_bracketed_payload_uses_paste_delay(self) -> None:
         payload = _PASTE_START + "x" * 500 + _PASTE_END

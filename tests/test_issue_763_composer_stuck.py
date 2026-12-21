@@ -92,3 +92,17 @@ def test_real_draft_in_a_busy_claude_composer_still_reads_pending():
     region = _region(_DIV, f"❯ {_MSG}", "  (file-read tool)", _DIV, _FOOT)
     assert _input_has_content(region, _MSG)
     assert _input_has_content(region, "", glyph_only=True)
+
+
+# ── #1121: a typed message longer than a few words waits before Enter ───────
+def test_long_typed_message_waits_the_paste_delay_before_enter():
+    from agent_takkub.orchestrator_text import (
+        _PASTE_ENTER_DELAY_MS,
+        _TYPING_ENTER_DELAY_MS,
+        _enter_delay_ms,
+    )
+
+    # live codex 0.179: 100-125 typed chars + Enter after 200 ms = newline, not submit
+    assert _enter_delay_ms("x" * 100) == _PASTE_ENTER_DELAY_MS
+    assert _enter_delay_ms("/compact") == _TYPING_ENTER_DELAY_MS
+    assert _enter_delay_ms("ok") == _TYPING_ENTER_DELAY_MS
