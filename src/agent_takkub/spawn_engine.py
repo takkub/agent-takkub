@@ -2780,13 +2780,55 @@ class SpawnEngineMixin:
             )
             # #898: a Lead that never boots left the pane blank with no
             # dialog/banner (`_warn_lead_spawn_failed` skips Lead by design).
+            retry_in = self._schedule_lead_mcp_retry(self._resolve_project(project), cwd, str(msg))
             unavailable = getattr(self, "leadUnavailable", None)
             if unavailable is not None:
+                hint = (
+                    f"จะลองเปิดใหม่เองใน {retry_in} วิ"
+                    if retry_in
+                    else "เปลี่ยน provider ของ Lead ใน Settings"
+                )
                 unavailable.emit(
                     self._resolve_project(project),
-                    f"Lead spawn failed: {str(msg)[:200]} — เปลี่ยน provider ของ Lead ใน Settings",
+                    f"Lead spawn failed: {str(msg)[:200]} — {hint}",
                 )
+        elif ok and role_name == LEAD.name and "deferred" not in str(msg):
+            getattr(self, "_lead_mcp_retries", {}).pop(self._resolve_project(project), None)
         return ok, msg
+
+    _LEAD_MCP_RETRY_DELAYS_S = (10, 30, 60)
+
+    def _schedule_lead_mcp_retry(self, project_ns: str, cwd: str | None, msg: str) -> int:
+        """#1116: the provider's MCP list could not be read (a slow or busy
+        `codex`), so the Lead was refused. That is usually temporary: try
+        again by itself a few times instead of leaving the tab without a Lead
+        until the user notices. Returns the delay in seconds, 0 = not retrying.
+        The refusal itself stays: nothing is spawned while the list is unknown."""
+        if "inherited MCP servers" not in msg:
+            return 0
+        retries = getattr(self, "_lead_mcp_retries", None)
+        if retries is None:
+            retries = self._lead_mcp_retries = {}
+        n = retries.get(project_ns, 0)
+        if n >= len(self._LEAD_MCP_RETRY_DELAYS_S):
+            return 0
+        retries[project_ns] = n + 1
+        delay = self._LEAD_MCP_RETRY_DELAYS_S[n]
+        _from_orch("_log_event")(
+            "lead_spawn_retry_scheduled", project=project_ns, attempt=n + 1, delay_s=delay
+        )
+
+        def _retry() -> None:
+            try:
+                lead = self._project_panes(project_ns).get(LEAD.name)
+                if lead is not None and lead.session is not None and lead.session.is_alive:
+                    return  # the user (or a reroute) already brought one up
+                self.spawn(LEAD.name, cwd=cwd, project=project_ns)
+            except Exception:
+                _log.debug("lead MCP retry failed", exc_info=True)
+
+        QTimer.singleShot(delay * 1000, _retry)
+        return delay
 
     def _spawn_once(
         self,

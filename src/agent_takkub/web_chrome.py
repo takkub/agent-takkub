@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -274,9 +275,9 @@ class ChromeHost(OfficeCommands, QWidget):
             proxy.installEventFilter(self)
         self._drop_hint = False
 
-        # #1109: composer input seq at the last keyboard-language switch, until
-        # the first key after it is checked (None = not armed).
-        self._ime_seq: int | None = None
+        # #1109/#1114: armed (monotonic deadline) from a keyboard-language
+        # switch until the first key after it is checked. 0 = not armed.
+        self._ime_armed_until = 0.0
         input_method = QGuiApplication.inputMethod()
         if input_method is not None:
             input_method.localeChanged.connect(self._on_input_language_changed)
@@ -739,25 +740,30 @@ class ChromeHost(OfficeCommands, QWidget):
         return out
 
     # ── first key after a keyboard-language switch (#1109) ─────────────
+    _IME_ARM_S = 8.0
+
     def _on_input_language_changed(self) -> None:
-        self._ime_seq = None
-        if not self._page_ready or self._failed:
-            return
-
-        def armed(seq) -> None:
-            self._ime_seq = int(seq) if isinstance(seq, int | float) and seq >= 0 else None
-
-        self._view.page().runJavaScript("window.composerSeq();", armed)
+        # Armed here and now. 2.3.8 armed through an async page call, so a key
+        # typed right after the switch got in before it and was never checked
+        # (#1114: Caps Lock then typing at once).
+        self._ime_armed_until = (
+            time.monotonic() + self._IME_ARM_S if self._page_ready and not self._failed else 0.0
+        )
 
     def _check_first_key(self, event) -> None:
         """Armed by a language switch: make sure the next typed character
         reached the composer. Never alters the event itself."""
+        if time.monotonic() > self._ime_armed_until:
+            self._ime_armed_until = 0.0
+            return
         if event.type() == QEvent.Type.InputMethod:
             if event.preeditString():
-                self._ime_seq = None  # a real composition: the page owns it
+                self._ime_armed_until = 0.0  # a real composition: the page owns it
                 return
             text = event.commitString()
         else:
+            if event.key() == Qt.Key.Key_CapsLock:
+                return  # the switch key itself (macOS): stay armed
             if event.modifiers() & (
                 Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier
             ):
@@ -765,8 +771,9 @@ class ChromeHost(OfficeCommands, QWidget):
             text = event.text()
         if not text or not text.isprintable():
             return  # bare modifier / dead key: keep waiting for the character
-        seq, self._ime_seq = self._ime_seq, None
-        script = f"window.composerRecover({seq}, {json.dumps(text)});"
+        self._ime_armed_until = 0.0
+        # The page compares this with the time of its last input event.
+        script = f"window.composerRecoverAt({int(time.time() * 1000)}, {json.dumps(text)});"
 
         def check() -> None:
             try:
@@ -774,7 +781,7 @@ class ChromeHost(OfficeCommands, QWidget):
             except RuntimeError:  # window closed meanwhile
                 pass
 
-        QTimer.singleShot(60, check)
+        QTimer.singleShot(120, check)
 
     def cmd_composerKeyRecovered(self, a: dict) -> None:
         from .orchestrator_text import _log_event
@@ -791,7 +798,15 @@ class ChromeHost(OfficeCommands, QWidget):
             self._office_window_event()
         if watched is self._view or watched is self._view.focusProxy():
             t = event.type()
-            if self._ime_seq is not None and t in (QEvent.Type.KeyPress, QEvent.Type.InputMethod):
+            if (
+                t == QEvent.Type.KeyPress
+                and sys.platform == "darwin"
+                and event.key() == Qt.Key.Key_CapsLock
+            ):
+                # macOS switches input source on Caps Lock and may report the
+                # new locale only after the next key: arm on the key itself.
+                self._on_input_language_changed()
+            elif self._ime_armed_until and t in (QEvent.Type.KeyPress, QEvent.Type.InputMethod):
                 self._check_first_key(event)
             elif t in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
                 if event.mimeData().hasUrls() and self._drop_target(event) is not None:

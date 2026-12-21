@@ -489,15 +489,16 @@
   // #1109: the first key after a keyboard-language switch can vanish before it
   // reaches the page. Qt arms on the switch, then asks here whether that key
   // produced any input; if it did not, the character is put in.
-  var taSeq = 0;
-  window.composerSeq = function () { return document.activeElement === $('ta') ? taSeq : -1; };
-  window.composerRecover = function (seq, text) {
+  // #1114: Qt passes the wall-clock time it saw the key; no input event at or
+  // after that time means the key never arrived.
+  var taInputAt = 0;
+  window.composerRecoverAt = function (keyMs, text) {
     requestAnimationFrame(function () {
       setTimeout(function () {
         var ta = $('ta');
-        if (seq !== taSeq || document.activeElement !== ta) return;
+        if (taInputAt >= keyMs - 5 || document.activeElement !== ta) return;
         ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
-        taSeq++; fit();
+        taInputAt = Date.now(); fit();
         send('composerKeyRecovered', {});
       }, 0);
     });
@@ -615,8 +616,8 @@
     if (e.target.id === 'palq' && U.pal) { U.pal.q = e.target.value; U.pal.focused = true; cache.pop = ''; var v = e.target.value; renderPop(); var q = $('palq'); q.focus(); q.setSelectionRange(v.length, v.length); requestAnimationFrame(reportSlot); }
   });
   var ta = $('ta');
-  ta.addEventListener('input', function () { taSeq++; fit(); });
-  ta.addEventListener('compositionstart', function () { taSeq++; });
+  ta.addEventListener('input', function () { taInputAt = Date.now(); fit(); });
+  ta.addEventListener('compositionstart', function () { taInputAt = Date.now(); });
   ta.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendText(); }
   });
