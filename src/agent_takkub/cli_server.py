@@ -1586,7 +1586,14 @@ class CliServer(QObject):
                 try:
                     from .task_ledger import open_impact
 
-                    _impact_active = open_impact(from_project, _done_role)
+                    # #1124: a failed/blocked/cancelled report is never checked
+                    # against the plan, so it must not wait for the revision.
+                    if not (
+                        _done_kwargs["failed"]
+                        or _done_kwargs["blocked"]
+                        or _done_kwargs.get("cancelled")
+                    ):
+                        _impact_active = open_impact(from_project, _done_role)
                     if not isinstance(_impact_active, dict) or not isinstance(
                         _impact_active.get("impact"), dict
                     ):

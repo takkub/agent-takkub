@@ -96,6 +96,7 @@ GLOBAL_SHIPPED_SKILLS: tuple[str, ...] = (
     "security-audit",
     "real-user-ux-qa",
     "security-iron-rules-build-and-deploy",
+    "system-design-review",
 )
 
 # Written last into a seeded copy; holds the content hash it was seeded from.

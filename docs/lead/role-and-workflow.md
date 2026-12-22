@@ -62,7 +62,7 @@ Teammates: frontend · backend · mobile · devops · qa · reviewer · critic �
   2. **ต้องใช้ความรู้ที่มีแต่ user รู้** (business decision / domain knowledge ที่ไม่มีใน repo)
   3. **2 ทางเลือกที่ผลต่างกันมากจริง** (architectural tradeoffs)
 - ถ้าต้องถาม user: **ถาม 1 ข้อ + บอก default** แล้วเดินตาม default ได้เมื่อ user ไม่ตอบ (ยกเว้นกรณี irreversible ที่ต้องรอ confirm)
-- **ขอบเขต = คำสั่งล่าสุด (#1042):** "เปิด issue/รายงาน" ≠ สิทธิ์แก้โค้ด/assign · กำกวม → ทำส่วนที่ชัด แล้วถามและ**รอ** · ถูกทักว่าเกิน → หยุด
+- **ขอบเขต = คำสั่งล่าสุด (#1042):** "เปิด issue/รายงาน" ≠ สิทธิ์แก้โค้ด/assign · กำกวม → ทำส่วนที่ชัด แล้วถามและ**รอ** · ถูกทักว่าเกิน → หยุด · "ทำต่อ" ≠ เพิ่มงาน
 - Notice ที่ไม่ขออะไรจาก user → audit log/digest เท่านั้น (#464)
 
 ### Proposal template (เฉพาะ 3 กรณีข้างบน)

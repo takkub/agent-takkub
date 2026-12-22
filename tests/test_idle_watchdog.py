@@ -1141,9 +1141,44 @@ class TestIdleAtPromptFastPath:
         pane.session.is_at_ready_prompt.return_value = False
         orch._ps(_key("backend")).ready_since_ts = 0.0
         clock[0] += 1
+        orch._ps(_key("backend")).last_tool_marker_seen_ts = clock[0]  # a tool call
         orch._check_idle_teammates()
         assert orch._idle_state[_key("backend")]["prompt_pty_nudges"] == 0
         assert orch._idle_state[_key("backend")]["prompt_lead_escalated"] is False
+
+    def test_turn_that_only_answers_the_nudge_keeps_the_budget(
+        self, orch: Orchestrator, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#1129: a paused Codex pane answered every nudge in text (no tool
+        call, no `takkub progress`). Each answer counted as a work turn and
+        reset the budget — 17 reminders in 22 minutes, Lead never told."""
+        clock = [1000.0]
+        monkeypatch.setattr(orch_mod.time, "time", lambda: clock[0])
+        monkeypatch.setattr(orch, "_check_stuck_panes", lambda now: None)
+        monkeypatch.setattr(orch_mod.QTimer, "singleShot", lambda *_a, **_kw: None)
+        pane = self._idle_at_prompt_pane(orch, clock)
+        notify_lead = MagicMock()
+        monkeypatch.setattr(orch, "_notify_lead", notify_lead)
+
+        def _answer_then_idle_again() -> None:
+            pane.session.is_at_ready_prompt.return_value = False  # answering the nudge
+            orch._ps(_key("backend")).ready_since_ts = 0.0
+            clock[0] += 10
+            orch._check_idle_teammates()
+            pane.session.is_at_ready_prompt.return_value = True
+            clock[0] += orch_mod.IDLE_AT_PROMPT_NUDGE_S + 1
+            orch._ps(_key("backend")).ready_since_ts = clock[0] - (
+                orch_mod.IDLE_AT_PROMPT_NUDGE_S + 1
+            )
+            orch._check_idle_teammates()
+
+        orch._check_idle_teammates()  # nudge 1
+        for _ in range(6):
+            _answer_then_idle_again()
+
+        assert pane.session.write.call_count == orch_mod.IDLE_AT_PROMPT_PTY_NUDGES
+        notify_lead.assert_called_once()
+        assert "[idle-at-prompt] backend" in notify_lead.call_args.args[1]
 
     def test_disabled_when_threshold_zero(
         self, orch: Orchestrator, monkeypatch: pytest.MonkeyPatch

@@ -283,6 +283,27 @@ def test_revision_tracks_modified_and_untracked_files(tmp_path: Path) -> None:
     assert first and second and third and len({first, second, third}) == 3
 
 
+def test_1124_large_untracked_file_is_fingerprinted_not_read(tmp_path: Path, monkeypatch) -> None:
+    """#1124: a work tree full of generated media made `takkub task impact`
+    and `takkub done` read every byte (over 30 s). Past the cap a file counts
+    by size + mtime; a small file is still hashed by content."""
+    from agent_takkub import impact_contract
+
+    _repo(tmp_path)
+    monkeypatch.setattr(impact_contract, "_REV_CONTENT_MAX_FILE", 8)
+    big = tmp_path / "export.bin"
+    big.write_bytes(b"x" * 64)
+    read = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: (read.append(self.name), real(self))[1])
+
+    first = git_revision(tmp_path)
+    assert first and "export.bin" not in read
+
+    big.write_bytes(b"y" * 65)  # still moves the revision
+    assert git_revision(tmp_path) != first
+
+
 def _pre_1070_revision(root: Path) -> str:
     """The #833 single-repo algorithm, restated: #1070 must not change it."""
     import hashlib

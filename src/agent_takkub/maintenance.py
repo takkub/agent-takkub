@@ -139,6 +139,30 @@ def _idle_thread_entry(entry: str) -> bool:
 _CTX_TIMEOUT_RATE_MAX = 0.10
 _CTX_TIMEOUT_MIN_ASSIGNS = 10
 
+
+# #1123: a stall recorded with RAM or commit this full is the machine, not a
+# cockpit code path — the stack then names whatever line happened to wait.
+_MEM_TIGHT_PCT = 90
+
+
+def _pct(value: object) -> int:
+    return int(value) if isinstance(value, (int, float)) else 0
+
+
+def _ctx_late_dropped(rec: dict) -> bool:
+    """#1130: True when a `context_builder_late` record means the task went
+    out with no project context at all. `attached=false` also covers a builder
+    that found nothing to attach; records from before `outcome` existed are
+    told apart by the 2 s deadline they ran under."""
+    outcome = rec.get("outcome")
+    if isinstance(outcome, str):
+        return outcome in ("deadline", "error")
+    try:
+        return int(rec.get("elapsed_ms") or 0) > 2000
+    except (TypeError, ValueError):
+        return False
+
+
 # Stall durations at or above this are worth naming individually rather than
 # just counting — below it, a stall is background noise on a busy box.
 _STALL_CALLOUT_MS = 2000
@@ -618,6 +642,8 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
     assigns = 0  # #1069: denominator of the context-builder timeout rate
     ctx_timeouts: Counter[str] = Counter()  # per project
     ctx_attachments = 0
+    ctx_dropped = 0
+    stalls_mem_tight = 0
     # #884-#887: stalls next to a sleep-gap marker are the same pause.
     pause_marks = collect_pause_marks(log_path, cutoff)
     total = 0
@@ -640,8 +666,11 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
                     assigns += 1
                 elif name == "context_builder_timeout":
                     ctx_timeouts[str(rec.get("project") or "-")] += 1
-                elif name == "context_builder_late" and rec.get("attached") is True:
-                    ctx_attachments += 1
+                elif name == "context_builder_late":
+                    if rec.get("attached") is True:
+                        ctx_attachments += 1
+                    elif _ctx_late_dropped(rec):
+                        ctx_dropped += 1
                 # #871: the watchdog itself was paused too — the process as a
                 # whole stopped (sleep / OS throttling / native GIL hold), so
                 # no thread snapshot taken on wake names a culprit. #884-#887:
@@ -664,6 +693,8 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
                 elif name == "main_thread_stall":
                     ms = int(rec.get("duration_ms") or 0)
                     worst_stall = max(worst_stall, ms)
+                    if max(_pct(rec.get("mem_pct")), _pct(rec.get("swap_pct"))) >= _MEM_TIGHT_PCT:
+                        stalls_mem_tight += 1
                     if ms >= _STALL_CALLOUT_MS:
                         stall_callouts.append(
                             f"{ts:%H:%M} UI ค้าง {ms / 1000:.1f}s (pane {rec.get('active_panes')})"
@@ -719,6 +750,11 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
         details.append(f"ส่วนใหญ่ค้างที่ {frame} (×{count}/{sum(stall_top_frames.values())})")
     if worst_stall:
         details.append(f"UI ค้างนานสุด {worst_stall / 1000:.1f}s")
+    if stalls_mem_tight:
+        details.append(
+            f"UI ค้างตอน RAM/commit ของเครื่อง ≥ {_MEM_TIGHT_PCT}% ×{stalls_mem_tight}"
+            " — เครื่องอิ่ม ลดจำนวน pane/Docker ก่อนไล่โค้ด (#1123)"
+        )
     ctx_timeout_total = sum(ctx_timeouts.values())
     ctx_rate = ctx_timeout_total / assigns if assigns else 0.0
     ctx_rate_high = assigns >= _CTX_TIMEOUT_MIN_ASSIGNS and ctx_rate > _CTX_TIMEOUT_RATE_MAX
@@ -731,7 +767,12 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
         )
     if ctx_attachments:
         details.append(f"project context ส่งเป็นไฟล์แนบภายหลัง {ctx_attachments} ใบงาน")
-    status = "attention" if (severe or warn or ctx_rate_high) else "ok"
+    if ctx_dropped:
+        details.append(
+            f"🟡 ใบงานที่ออกไปโดยไม่มี project context {ctx_dropped} ใบ"
+            " (builder ไม่เสร็จในเวลาแนบ หรือ error) — ดู `context_builder_late.outcome` (#1130)"
+        )
+    status = "attention" if (severe or warn or ctx_rate_high or ctx_dropped) else "ok"
     summary = (
         f"{total} event / {since_hours:.0f} ชม. — "
         f"หนัก {sum(severe.values())} · เตือน {sum(warn.values())}"
@@ -752,6 +793,7 @@ def scan_events(log_path: Path, since_hours: float = 24.0, now: datetime | None 
             "assigns": assigns,
             "context_builder_timeouts": ctx_timeout_total,
             "context_builder_attachments": ctx_attachments,
+            "context_builder_dropped": ctx_dropped,
         },
     )
 

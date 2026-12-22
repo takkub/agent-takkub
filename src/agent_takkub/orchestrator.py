@@ -1414,7 +1414,11 @@ def _restart_reason_suffix(restart_info: dict) -> str:
 
 
 _CONTEXT_INLINE_WAIT_S = 0.3
-_CONTEXT_ATTACHMENT_DEADLINE_S = 2.0
+# #1130: 2 s dropped the context of tasks assigned while the machine was
+# saturated (builder took up to 3.4 s). The worker is off the Qt thread and a
+# pane needs longer than this to boot and read its task, so waiting costs the
+# UI nothing.
+_CONTEXT_ATTACHMENT_DEADLINE_S = 10.0
 
 
 def _attach_late_context(future, cancel_event, started, project_ns, role_name) -> str:
@@ -1434,9 +1438,13 @@ def _attach_late_context(future, cancel_event, started, project_ns, role_name) -
         timer.cancel()
         elapsed = time.monotonic() - started
         attached = False
+        # #1130: `attached=false` alone could not tell "nothing to attach"
+        # from "the task went out without its context".
+        outcome = "deadline"
         try:
             if not cancel_event.is_set() and elapsed <= _CONTEXT_ATTACHMENT_DEADLINE_S:
                 context = completed.result()
+                outcome = "attached" if context else "empty"
                 if context:
                     directory.mkdir(parents=True, exist_ok=True)
                     staging = path.with_suffix(".tmp")
@@ -1447,6 +1455,7 @@ def _attach_late_context(future, cancel_event, started, project_ns, role_name) -
                         staging.unlink(missing_ok=True)
                     attached = True
         except Exception:
+            outcome = "error"
             _log_event("context_builder_hook_error", role=role_name, project=project_ns)
         _log_event(
             "context_builder_late",
@@ -1454,6 +1463,7 @@ def _attach_late_context(future, cancel_event, started, project_ns, role_name) -
             project=project_ns,
             elapsed_ms=round(elapsed * 1000),
             attached=attached,
+            outcome=outcome,
         )
 
     def on_done(completed) -> None:
@@ -14756,11 +14766,24 @@ class Orchestrator(
         # case: backend "harvested" 23 of frontend's screenshots/sources and
         # was marked done on them). Report that, and let the CLI refuse to
         # auto-confirm on it — human or evidence (`--note`) required.
-        other_active = sorted(
+        others = {
             r
             for r, p in self._project_panes(project_ns).items()
             if r != role and r != LEAD.name and getattr(p, "state", None) in ("working", "active")
-        )
+        }
+        # #1124: a role that reported done inside the scan window wrote its
+        # files in that window too — QA's report and browser log were listed
+        # as devops's work because QA had already finished.
+        for done_ns, done_role, fname in getattr(self, "_recent_done", ()):
+            if done_ns != project_ns or done_role in (role, LEAD.name):
+                continue
+            try:
+                done_ts = datetime.strptime(fname[:17], "%Y-%m-%dT%H%M%S").timestamp()
+            except ValueError:
+                continue
+            if done_ts >= since_ts:
+                others.add(done_role)
+        other_active = sorted(others)
         attribution = "unattributed" if (other_active and artifacts) else "sole"
 
         return (
@@ -16222,11 +16245,14 @@ class Orchestrator(
                         entry["first_idle_ts"] = None
                         entry["last_reminder_ts"] = 0.0
                         entry["notice_rounds"] = 0
-                        entry["escalated"] = False
                         # #669: a genuine busy turn ends the idle episode —
-                        # the fast-path nudge budget starts over with it.
-                        entry["prompt_pty_nudges"] = 0
-                        entry["prompt_lead_escalated"] = False
+                        # the nudge budget starts over with it (#1129: not
+                        # when the turn only answered our own nudge).
+                        if Orchestrator._nudge_budget_may_reset(self, key, entry):
+                            entry["escalated"] = False
+                            entry["prompt_pty_nudges"] = 0
+                            entry["prompt_lead_escalated"] = False
+                            entry["prompt_nudge_ts"] = 0.0
                         continue
 
                     # Still in a provider startup / message-queue phase (idle
@@ -16346,9 +16372,11 @@ class Orchestrator(
                         entry["first_idle_ts"] = None
                         entry["last_reminder_ts"] = 0.0
                         entry["notice_rounds"] = 0
-                        entry["escalated"] = False
-                        entry["prompt_pty_nudges"] = 0
-                        entry["prompt_lead_escalated"] = False
+                        if Orchestrator._nudge_budget_may_reset(self, key, entry):
+                            entry["escalated"] = False
+                            entry["prompt_pty_nudges"] = 0
+                            entry["prompt_lead_escalated"] = False
+                            entry["prompt_nudge_ts"] = 0.0
                         continue
 
                     # Issue #59: pane is idle — check for malformed tool-call XML
@@ -16438,6 +16466,7 @@ class Orchestrator(
                         entry["notice_rounds"] = notice_round
                         if escalate:
                             entry["escalated"] = True
+                            entry["prompt_nudge_ts"] = now
                         entry["last_reminder_ts"] = now
                         # Keep first_idle_ts anchored to the start of the
                         # continuous idle episode. Cooldown controls reminder
@@ -17126,6 +17155,24 @@ class Orchestrator(
         ):
             return "lead-inbox-unread"
         return None
+
+    def _nudge_budget_may_reset(self, key: str, entry: dict) -> bool:
+        """#1129: may a busy turn hand the idle-at-prompt nudge budget back?
+
+        The turn that follows a nudge is usually the pane answering the nudge
+        itself. Counting that as "a genuine work turn" reset the budget every
+        round: a Codex pane told to stay paused got 17 reminders in 22 minutes
+        and Lead was never told. After a nudge only real work resets it — a
+        tool call, the pane's own `takkub progress`/`done`, or a new message
+        from Lead (the clocks `_real_progress_ts` trusts, minus the token
+        counter, which the answer to a nudge moves too)."""
+        nudged_at = float(entry.get("prompt_nudge_ts") or 0.0)
+        if nudged_at <= 0.0:
+            return True
+        ps = getattr(self, "_pane_state", {}).get(key)
+        if ps is None:
+            return False
+        return max(ps.last_send_ts or 0.0, ps.last_tool_marker_seen_ts or 0.0) > nudged_at
 
     def _pane_waiting_for_lead(self, ps: PaneState | None, now: float) -> bool:
         """#465 item 2 / #463: True when `ps` is in the "waiting-lead" tier
@@ -18178,6 +18225,10 @@ class Orchestrator(
                     idle_no_progress_escalate = idle_no_progress_for >= IDLE_NO_PROGRESS_ESCALATE_S
                     if not content_stale and not idle_no_progress_escalate:
                         continue
+                    if Orchestrator._defer_stuck_recover_idle_at_prompt(
+                        self, role, project_name, ps_ck, now
+                    ):
+                        continue
                     # #1018: the CLI itself says it is babysitting a background
                     # shell/agent (claude's "1 shell · esc to interrupt" footer)
                     # — a wait loop on a remote job or a VPN sits silent at
@@ -18422,6 +18473,40 @@ class Orchestrator(
                     )
                 except Exception:
                     _log_event("stuck_watchdog_pane_error", role=role, project=project_name)
+
+    def _defer_stuck_recover_idle_at_prompt(
+        self, role: str, project: str, ps_ck: PaneState, now: float
+    ) -> bool:
+        """#1128: True when a static screen means "waiting", not "wedged".
+
+        Two cases, both seen in one prod chain (3 recovers in 14 minutes):
+        a pane that told Lead it is waiting (`takkub send --to lead` /
+        `takkub progress` — the same 30-minute window that silences the
+        forgot-done reminder), and a pane sitting at an empty ready prompt.
+        Close→respawn re-delivers the task, so it restarted work the user had
+        paused and cost a non-resumable provider its whole context. An idle
+        prompt belongs to the idle walker (#669: PTY nudges, then one Lead
+        notice), which keeps the session alive."""
+        blocked_at = ps_ck.blocked_on_lead_ts
+        waiting_lead = blocked_at is not None and (now - blocked_at) < 30 * 60
+        ready_since = ps_ck.ready_since_ts or 0.0
+        idle_at_prompt = bool(
+            IDLE_AT_PROMPT_NUDGE_S > 0
+            and ready_since
+            and (now - ready_since) >= IDLE_AT_PROMPT_NUDGE_S
+        )
+        if not waiting_lead and not idle_at_prompt:
+            return False
+        if (now - ps_ck.idle_defer_log_ts) >= 300:
+            ps_ck.idle_defer_log_ts = now
+            _log_event(
+                "stuck_recover_deferred_idle_at_prompt",
+                role=role,
+                project=project,
+                reason="waiting-lead" if waiting_lead else "idle-at-prompt",
+                ready_for_s=int(now - ready_since) if ready_since else 0,
+            )
+        return True
 
     def _defer_stuck_recover_for_live_children(
         self, role: str, project: str, pane: AgentPane, ps_ck: PaneState, now: float

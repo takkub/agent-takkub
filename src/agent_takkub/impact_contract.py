@@ -496,6 +496,14 @@ def git_revision_detail(
         return None, _unreadable(cwd, exc)
 
 
+# #1124: the revision used to read every changed and untracked file in full.
+# In a work tree holding generated media or reports `takkub task impact` and
+# `takkub done` sat for over 30 s. Small files are still hashed by content;
+# a large file, or anything past the total, is fingerprinted by size + mtime.
+_REV_CONTENT_MAX_FILE = 1024 * 1024
+_REV_CONTENT_BUDGET = 32 * 1024 * 1024
+
+
 def _repo_revision(root: str) -> tuple[str | None, str]:
     """``git:<hash>`` of one work tree (#833 format, unchanged by #1070), or
     ``None`` and why it could not be read (#1071)."""
@@ -534,16 +542,23 @@ def _repo_revision(root: str) -> tuple[str | None, str]:
             creationflags=SUBPROCESS_NO_WINDOW,
         ).stdout
         digest = hashlib.sha256(head)
+        budget = _REV_CONTENT_BUDGET
         for raw in sorted(set((changed + untracked).split(b"\0")) - {b""}):
             rel = raw.decode("utf-8", errors="surrogateescape")
             path = Path(root) / rel
             digest.update(raw + b"\0")
-            if path.is_file():
-                with path.open("rb") as stream:
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(chunk)
-            else:
+            try:
+                info = path.stat() if path.is_file() else None
+            except OSError:
+                info = None
+            if info is None:
                 digest.update(b"<deleted>")
+            elif info.st_size > _REV_CONTENT_MAX_FILE or info.st_size > budget:
+                # #1124: size + mtime stand in for content past the budget.
+                digest.update(b"<stat>%d:%d" % (info.st_size, info.st_mtime_ns))
+            else:
+                budget -= info.st_size
+                digest.update(path.read_bytes())
         return "git:" + digest.hexdigest()[:20], ""
     except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
         return None, _unreadable(root, exc)

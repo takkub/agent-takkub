@@ -514,6 +514,21 @@ _arm_hard_stall_deadman()
 _STALL_STACK_MAX_FRAMES = 5
 
 
+def _memory_pressure() -> dict:
+    """#1123: RAM and commit use at the moment a stall is recorded. An 11 s
+    stall whose stack was only the Qt event loop could not be told apart from
+    a machine out of memory (commit was at 93 % that day)."""
+    try:
+        import psutil
+
+        return {
+            "mem_pct": round(psutil.virtual_memory().percent),
+            "swap_pct": round(psutil.swap_memory().percent),
+        }
+    except Exception:
+        return {}
+
+
 def _format_main_thread_frames(max_frames: int = _STALL_STACK_MAX_FRAMES) -> list[str]:
     """Best-effort top frames of the MAIN thread's Python stack as
     "relative/path.py:function:line" strings, closest frame first.
@@ -771,6 +786,7 @@ def _start_deadman_watchdog(window: MainWindow, _stop: threading.Event | None = 
                         stall_tracker.record_stack(frames, age, busy_threads)
                 rec = stall_tracker.update(age, spawn_active, loop_gap)
                 if rec is not None:
+                    rec.update(_memory_pressure())
                     try:
                         recorder = getattr(
                             getattr(window, "orch", None), "record_main_thread_stall", None

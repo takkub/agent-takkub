@@ -312,6 +312,49 @@ class TestCheckStuckPanes:
             fake._pane_state.get("agent-takkub::backend") or PaneState()
         ).last_stuck_recover == now
 
+    def test_1128_pane_waiting_for_lead_is_not_recovered(self) -> None:
+        """#1128: a pane told to pause reported "waiting for Lead" (`takkub
+        progress` / `takkub send --to lead`) and sat at its prompt. Ten
+        minutes later it was closed, respawned and handed the same task
+        again — the paused work restarted on its own."""
+        fake = _FakeOrch()
+        now = 1_000_000.0
+        pane = _FakePane(state="working", last_out=now - STUCK_THRESHOLD_S - 1, cwd="C:/foo")
+        fake._panes_by_project["gs"] = {"backend": pane}
+        ps = fake._pane_state.setdefault("gs::backend", PaneState())
+        ps.blocked_on_lead_ts = now - 600
+        _check(fake, now)
+        assert fake.close_calls == []
+        assert fake.spawn_calls == []
+
+        # The window is the idle reminder's own 30 minutes; past it the pane
+        # is handled like any other again.
+        ps.blocked_on_lead_ts = now - 31 * 60
+        _check(fake, now + 5)
+        assert fake.close_calls == [("backend", "gs")]
+
+    def test_1128_pane_idle_at_its_ready_prompt_is_not_recovered(self) -> None:
+        """#1128: an empty ready prompt is the idle walker's case (nudge, then
+        one Lead notice). Respawning a Codex pane there dropped its context
+        twice (`is_resume=false`) and re-sent the task each time."""
+        fake = _FakeOrch()
+        now = 1_000_000.0
+        pane = _FakePane(state="working", last_out=now - STUCK_THRESHOLD_S * 2, cwd="C:/foo")
+        pane.session.is_at_ready_prompt_cached.return_value = True
+        pane.session.has_background_work.return_value = False
+        pane.session.shows_pending_input.return_value = False
+        pane.session.shows_busy_marker.return_value = False
+        fake._panes_by_project["gs"] = {"codex": pane}
+        fake._pane_state.setdefault("gs::codex", PaneState()).ready_since_ts = now - 300
+        for tick in range(3):
+            _check(fake, now + tick * 5)
+        assert fake.close_calls == []
+
+        # Mid-turn with a frozen screen is still a wedge.
+        pane.session.is_at_ready_prompt_cached.return_value = False
+        _check(fake, now + 20)
+        assert fake.close_calls == [("codex", "gs")]
+
     def test_1018_pane_babysitting_a_background_job_is_never_recovered(self) -> None:
         """#1018: a backend pane waiting on a remote job through a background
         loop (ssh poll / wait-for-VPN every 60 s) sat silent at its prompt;

@@ -807,3 +807,15 @@ class TestCheckLeadNoise:
         `check_lead_noise` could read (and get flaky counts from) whatever a
         real cockpit on the machine running the suite has actually logged."""
         assert maintenance._other_cockpit_events_log(tmp_path / "events.log") is None
+
+
+def test_1130_late_context_record_dropped_only_when_task_went_out_without_it() -> None:
+    """`attached=false` also means "the builder found nothing to attach"; only
+    a missed deadline or an error is a task that lost its project context."""
+    dropped = maintenance._ctx_late_dropped
+    assert dropped({"attached": False, "outcome": "deadline", "elapsed_ms": 10400})
+    assert dropped({"attached": False, "outcome": "error", "elapsed_ms": 400})
+    assert not dropped({"attached": False, "outcome": "empty", "elapsed_ms": 400})
+    # Records written before `outcome` existed ran under the 2 s deadline.
+    assert dropped({"attached": False, "elapsed_ms": 2984})
+    assert not dropped({"attached": False, "elapsed_ms": 484})

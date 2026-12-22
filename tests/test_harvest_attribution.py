@@ -54,6 +54,29 @@ class TestHarvestInfoAttribution:
         assert payload["other_active"] == ["frontend"]
         assert payload["attribution"] == "unattributed"
 
+    def test_1124_role_that_finished_inside_the_window_marks_unattributed(
+        self, shared_root: pathlib.Path
+    ) -> None:
+        """#1124: QA had already reported done, so its report and browser log
+        were listed as devops's artifacts with no warning."""
+        t0 = time.time() - 600
+        panes = {"devops": SimpleNamespace(state="working", _spawn_ts=t0)}
+        (shared_root / "qa-report.md").write_text("qa wrote this", encoding="utf-8")
+        orch = _fake_orch(panes)
+        stamp = time.strftime("%Y-%m-%dT%H%M%S", time.localtime(time.time() - 120))
+        old = time.strftime("%Y-%m-%dT%H%M%S", time.localtime(t0 - 3600))
+        orch._recent_done = [
+            ("proj", "qa", f"{stamp}-qa.md"),
+            ("proj", "backend", f"{old}-backend.md"),  # before the window
+            ("other", "frontend", f"{stamp}-frontend.md"),  # another project
+        ]
+
+        ok, _msg, payload = Orchestrator.harvest_info(orch, "devops")
+
+        assert ok
+        assert payload["other_active"] == ["qa"]
+        assert payload["attribution"] == "unattributed"
+
     def test_sole_role_is_attributed(self, shared_root: pathlib.Path) -> None:
         t0 = time.time() - 60
         panes = {
