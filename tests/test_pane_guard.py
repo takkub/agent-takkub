@@ -285,7 +285,18 @@ class TestHostDestructiveDenied:
             "cat docs/kill-policy.md",
         ],
     )
-    def test_pid_targeted_and_unrelated_commands_allowed(self, command: str) -> None:
+    def test_pid_targeted_and_unrelated_commands_allowed(
+        self, command: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The guard looks the PID up on this machine. 12345 was once a live
+        # process of the installed cockpit and the test failed for that alone.
+        import psutil
+
+        def _no_such_process(pid: int) -> None:
+            raise psutil.NoSuchProcess(pid)
+
+        monkeypatch.setattr(psutil, "Process", _no_such_process)
+        monkeypatch.setattr(pane_guard, "get_foreign_cockpit_pids", lambda **_kw: frozenset())
         assert pane_guard.classify(command, "frontend").allowed, f"false positive: {command}"
 
 

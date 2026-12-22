@@ -439,6 +439,17 @@ class TestAllow:
         assert cli.cmd_guard(None) == {"ok": True, "msg": ""}
 
     def test_allows_pid_targeted_taskkill(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The guard looks the PID up on this machine; keep a real process
+        # that happens to own 12345 out of the verdict.
+        import psutil
+
+        from agent_takkub import pane_guard
+
+        def _no_such_process(pid: int) -> None:
+            raise psutil.NoSuchProcess(pid)
+
+        monkeypatch.setattr(psutil, "Process", _no_such_process)
+        monkeypatch.setattr(pane_guard, "get_foreign_cockpit_pids", lambda **_kw: frozenset())
         _run(monkeypatch, _payload("taskkill /F /PID 12345"), TAKKUB_ROLE="backend")
         assert cli.cmd_guard(None) == {"ok": True, "msg": ""}
 
