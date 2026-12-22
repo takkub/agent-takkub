@@ -53,6 +53,20 @@ def _wait_until(predicate, timeout: float = 5.0, interval: float = 0.005) -> boo
     return bool(predicate())
 
 
+@pytest.fixture(autouse=True)
+def _join_deadman_threads(monkeypatch: pytest.MonkeyPatch):
+    """A watchdog thread started by a test must be gone before the test's
+    patches are undone. One that was still importing the orchestrator when the
+    test returned wrote `main_thread_wedged` into the checkout's real
+    events.log, and `takkub ma` reported a UI wedge that never happened.
+
+    Requesting `monkeypatch` here makes this teardown run before its undo."""
+    yield
+    for thread in threading.enumerate():
+        if thread.name == "cockpit-deadman":
+            thread.join(timeout=10)
+
+
 # ─────────────────────────────────────────────────────────────
 # 1. Single-instance guard — QLockFile behaviour
 # ─────────────────────────────────────────────────────────────
