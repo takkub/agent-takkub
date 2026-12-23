@@ -480,7 +480,7 @@
     var opt = function (v, label) {
       return '<option value="' + v + '"' + (w.profile === v ? ' selected' : '') + '>' + label + '</option>';
     };
-    return '<div class="wsbox">' +
+    return '<div class="wsbox" data-hole>' +
       '<div class="wshead"><b>' + I('search') + ' สแกนความปลอดภัยเว็บ (Nikto)</b>' +
       '<button class="ic" data-act="webscanClose" aria-label="ปิด" title="ปิด">' + I('x', 14) + '</button></div>' +
       '<div class="wsform">' +
