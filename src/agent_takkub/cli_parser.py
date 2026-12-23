@@ -1504,18 +1504,44 @@ def _add_docs_verify(sub: Any, c: ModuleType) -> None:
 def _add_webscan(sub: Any, c: ModuleType) -> None:
     sw = sub.add_parser(
         "webscan",
-        help="scan a web server you own with Nikto (Docker); default profile is safe for prod",
+        help="deep security scan of systems you own (Nikto, Nuclei, testssl, OWASP ZAP, "
+        "source scanners; all via Docker); default profile is safe for prod",
     )
-    sw.add_argument("url", help="full URL of the host, e.g. https://app.example.com")
+    sw.add_argument(
+        "urls", nargs="*", help="full URL(s) of the hosts, e.g. https://app.example.com"
+    )
+    sw.add_argument(
+        "--source", default=None, help="source folder to scan with Semgrep, OSV-Scanner, Gitleaks"
+    )
+    sw.add_argument(
+        "--engines",
+        default="",
+        help="comma list to narrow the run: nikto,nuclei,tls,zap,login,semgrep,osv,gitleaks "
+        "(default: every engine that applies)",
+    )
     sw.add_argument(
         "--profile",
         choices=("safe", "full"),
         default="safe",
-        help="safe (default): files, misconfig, info disclosure, versions only. "
-        "full: every test except DoS, fires injection probes (local/UAT only)",
+        help="safe (default): look and crawl only, no attack requests. "
+        "full: also attacks forms and parameters (local/UAT only)",
+    )
+    sw.add_argument(
+        "--auth-header",
+        dest="auth_header",
+        default="",
+        help="scan as a logged-in user: header NAME (e.g. Authorization or Cookie); "
+        "its value is read from the TAKKUB_WEBSCAN_AUTH environment variable",
+    )
+    sw.add_argument(
+        "--login-url",
+        dest="login_url",
+        default="",
+        help="profile full: the login page or login API to test for a wrong-password "
+        "attempt limit (default: look for it under the target)",
     )
     sw.add_argument("--maxtime", type=int, default=600, help="seconds, 10-3600 (default 600)")
-    sw.add_argument("--pause", type=int, default=0, help="seconds between tests, 0-30")
+    sw.add_argument("--pause", type=int, default=0, help="Nikto: seconds between tests, 0-30")
     sw.add_argument(
         "--allow-remote-full",
         action="store_true",

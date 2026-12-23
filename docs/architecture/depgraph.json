@@ -1,6 +1,6 @@
 {
   "generated_by": "grimp 3.14",
-  "module_count": 400,
+  "module_count": 402,
   "modules": [
     {
       "module": "agent_takkub",
@@ -6701,6 +6701,8 @@
       "module": "agent_takkub.webscan",
       "imports": [
         "agent_takkub._win_console",
+        "agent_takkub.webscan_engines",
+        "agent_takkub.webscan_login",
         "agent_takkub.webscan_report"
       ],
       "imported_by": [
@@ -6708,17 +6710,38 @@
         "agent_takkub.web_chrome"
       ],
       "fan_in": 2,
-      "fan_out": 2
+      "fan_out": 4
+    },
+    {
+      "module": "agent_takkub.webscan_engines",
+      "imports": [],
+      "imported_by": [
+        "agent_takkub.webscan",
+        "agent_takkub.webscan_report"
+      ],
+      "fan_in": 2,
+      "fan_out": 0
+    },
+    {
+      "module": "agent_takkub.webscan_login",
+      "imports": [],
+      "imported_by": [
+        "agent_takkub.webscan"
+      ],
+      "fan_in": 1,
+      "fan_out": 0
     },
     {
       "module": "agent_takkub.webscan_report",
-      "imports": [],
+      "imports": [
+        "agent_takkub.webscan_engines"
+      ],
       "imported_by": [
         "agent_takkub.web_chrome",
         "agent_takkub.webscan"
       ],
       "fan_in": 2,
-      "fan_out": 0
+      "fan_out": 1
     },
     {
       "module": "agent_takkub.work_discipline",

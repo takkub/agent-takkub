@@ -100,6 +100,26 @@ def _json_default(o: Any) -> Any:
     return str(o)
 
 
+def _webscan_project_dirs(active: str) -> list[dict]:
+    """Every registered project folder as ``{label, path}``, the active project first."""
+    try:
+        from .config import load_projects
+
+        projs = load_projects().get("projects") or {}
+    except Exception:
+        return []
+    out: list[dict] = []
+    for name in sorted(projs, key=lambda n: (n != active, str(n).lower())):
+        paths = (projs.get(name) or {}).get("paths") or {}
+        if not isinstance(paths, dict):
+            continue
+        for key, folder in paths.items():
+            if folder:
+                label = name if len(paths) == 1 else f"{name} · {key}"
+                out.append({"label": label, "path": os.path.normpath(str(folder))})
+    return out
+
+
 def _ini(name: str) -> str:
     return (name or "?")[:2].upper()
 
@@ -256,19 +276,23 @@ class ChromeHost(OfficeCommands, QWidget):
         self._file_feeds: set[int] = set()
         self._freeze: QLabel | None = None
         self._frozen = False
-        # Web-scan panel (Nikto via Docker). All in memory so build_state stays
+        # Web-scan panel (every engine via Docker). All in memory so build_state stays
         # free of file I/O on the Qt thread (see cockpit-webengine-ui-traps).
         self._webscan: dict[str, Any] = {
             "open": False,
             "status": "idle",  # idle | running | done | error
             "url": "",
             "profile": "safe",
+            "source": "",
+            "authHeader": "",
             "log": [],
             "result": None,
             "reportPath": "",
+            "fixPath": "",
             "msg": "",
         }
         self._webscan_busy = False
+        self._webscan_fix = ""  # the fix list of the last scan (kept out of the pushed state)
 
         self._view = QWebEngineView(self)
         self._channel = QWebChannel(self)
@@ -666,6 +690,10 @@ class ChromeHost(OfficeCommands, QWidget):
     # ── web scan (Nikto via Docker) ─────────────────────────────────────
     def cmd_webscanOpen(self, _a: dict) -> None:
         self._webscan["open"] = True
+        # Read here (a click), not in build_state: the panel offers every project folder
+        # so the user picks one instead of typing its path.
+        tab = self._mw._current_tab()
+        self._webscan["projects"] = _webscan_project_dirs(getattr(tab, "project_name", ""))
 
     def cmd_webscanClose(self, _a: dict) -> None:
         self._webscan["open"] = False
@@ -675,34 +703,48 @@ class ChromeHost(OfficeCommands, QWidget):
 
         if self._webscan_busy:
             return
-        url = str(a.get("url") or "").strip()
-        profile = "full" if a.get("profile") == "full" else "safe"
-        confirm = bool(a.get("confirmRemoteFull"))
+        urls = [u for u in re.split(r"[\s,]+", str(a.get("url") or "").strip()) if u]
+        opts = {
+            "profile": "full" if a.get("profile") == "full" else "safe",
+            "source": str(a.get("source") or "").strip(),
+            "auth_header": str(a.get("authHeader") or "").strip(),
+            "auth_value": str(a.get("authValue") or ""),
+            "login_url": str(a.get("loginUrl") or "").strip(),
+            "confirm": bool(a.get("confirmRemoteFull")),
+        }
         ws = self._webscan
         ws.update(
             {
                 "open": True,
                 "status": "running",
-                "url": url,
-                "profile": profile,
-                "log": [f"$ webscan {url} --profile {profile}"],
+                "url": " ".join(urls),
+                "profile": opts["profile"],
+                "source": opts["source"],
+                "authHeader": opts["auth_header"],
+                "loginUrl": opts["login_url"],
+                "log": [f"$ webscan {' '.join(urls)} --profile {opts['profile']}"],
                 "result": None,
                 "reportPath": "",
+                "fixPath": "",
                 "msg": "",
             }
         )
+        self._webscan_fix = ""
         self._webscan_busy = True
         self.schedule_push()
-        threading.Thread(
-            target=self._webscan_worker, args=(url, profile, confirm), daemon=True
-        ).start()
+        threading.Thread(target=self._webscan_worker, args=(urls, opts), daemon=True).start()
 
     def cmd_webscanOpenReport(self, _a: dict) -> None:
         path = (self._webscan.get("reportPath") or "").strip()
         if path:
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
-    def _webscan_worker(self, url: str, profile: str, confirm: bool) -> None:
+    def cmd_webscanCopyFix(self, _a: dict) -> None:
+        if self._webscan_fix:
+            QGuiApplication.clipboard().setText(self._webscan_fix)
+            self.toast("คัดลอกสิ่งที่ต้องแก้แล้ว วางสั่งงานได้เลย")
+
+    def _webscan_worker(self, urls: list, opts: dict) -> None:
         ws = self._webscan
 
         def on_line(line: str) -> None:
@@ -715,26 +757,29 @@ class ChromeHost(OfficeCommands, QWidget):
         try:
             from . import webscan, webscan_report
 
-            res = webscan.run_scan(
-                url,
-                profile=profile,
+            res = webscan.run_deep(
+                urls,
+                profile=opts["profile"],
+                source=opts["source"] or None,
+                auth_header=opts["auth_header"],
+                auth_value=opts["auth_value"] if opts["auth_header"] else "",
+                login_url=opts["login_url"],
                 maxtime_s=webscan.DEFAULT_MAXTIME_S,
-                pause_s=1,
-                allow_remote_full=confirm,
+                allow_remote_full=opts["confirm"],
                 on_line=on_line,
             )
         except Exception as exc:  # WebscanError and anything unexpected
             ws["status"] = "error"
             ws["msg"] = str(exc)
         else:
-            if res.get("ok"):
-                ws["status"] = "done"
-                ws["result"] = webscan_report.summarize(res.get("findings") or [])
-                ws["reportPath"] = res.get("report_html") or ""
-                ws["msg"] = res.get("msg") or ""
-            else:
-                ws["status"] = "error"
-                ws["msg"] = res.get("msg") or "สแกนไม่สำเร็จ"
+            self._webscan_fix = res.get("fix_text") or ""
+            ws["result"] = webscan_report.summarize(
+                res.get("findings") or [], res.get("coverage") or []
+            )
+            ws["reportPath"] = res.get("report_html") or ""
+            ws["fixPath"] = res.get("fix_path") or ""
+            ws["msg"] = res.get("msg") or ""
+            ws["status"] = "done" if res.get("ok") else "error"
         finally:
             self._webscan_busy = False
             self.webscanTick.emit()

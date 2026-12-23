@@ -4158,21 +4158,38 @@ def cmd_docs_verify(args: argparse.Namespace) -> dict:
 
 
 def cmd_webscan(args: argparse.Namespace) -> dict:
-    """`takkub webscan <url>`: Nikto scan of a web server we own (Docker)."""
+    """`takkub webscan <url>... [--source DIR]`: scan systems we own with every
+    engine (Nikto, Nuclei, testssl.sh, OWASP ZAP; Semgrep, OSV-Scanner and
+    Gitleaks for a source tree), all from pinned Docker images."""
+    import os
+
     from . import webscan
 
-    res = webscan.run_scan(
-        args.url,
+    engines = [e for e in (args.engines or "").split(",") if e.strip()] or None
+    res = webscan.run_deep(
+        list(args.urls),
         profile=args.profile,
+        engines=engines,
+        source=args.source,
+        auth_header=args.auth_header or "",
+        # never a flag: a secret on the command line stays in shell history
+        auth_value=os.environ.get("TAKKUB_WEBSCAN_AUTH", "") if args.auth_header else "",
+        login_url=args.login_url or "",
+        allow_remote_full=args.allow_remote_full,
         maxtime_s=args.maxtime,
         pause_s=args.pause,
-        allow_remote_full=args.allow_remote_full,
+        on_line=lambda line: print(line, flush=True) if line.startswith("== ") else None,
     )
-    if res["ok"]:
-        print(webscan.format_summary(res["findings"]))
-        print(f"\nรายงาน HTML (เปิดในเบราว์เซอร์): {res['report_html']}")
-        print(f"ข้อมูลดิบ (JSON): {res['report']}")
-        print(webscan.NOT_COVERED)
+    print()
+    print(webscan.format_summary(res["findings"]))
+    print("\nเครื่องมือที่รัน:")
+    for c in res["coverage"]:
+        note = f" — {c['note']}" if c["note"] else ""
+        print(f"  [{c['status']}] {c['label']} → {c['target']}: {c['count']} รายการ{note}")
+    print(f"\nรายงาน HTML (เปิดในเบราว์เซอร์): {res['report_html']}")
+    print(f"สิ่งที่ต้องแก้ (คัดลอกไปสั่งงานได้): {res['fix_path']}")
+    print(f"ข้อมูลดิบ (JSON): {res['report']}")
+    print(webscan.DEEP_NOT_COVERED)
     return {"ok": res["ok"], "msg": res["msg"]}
 
 

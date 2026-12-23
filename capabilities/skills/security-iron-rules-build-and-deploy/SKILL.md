@@ -72,11 +72,16 @@ applies to (no container, no proxy), and say so.
   `frame-ancestors`, no `x-powered-by`. A script policy needs every page re-tested.
 - Domains that send mail have SPF and DMARC records.
 - Database, cache and admin ports are not reachable from outside.
-- `takkub webscan https://<host>` (Nikto in Docker, hosts you own only): leftover files, default
-  pages, server misconfiguration, outdated server software. The default `safe` profile sends no
-  injection probes and fits prod; `--profile full` is for local and UAT (rule 10). It can trip a
-  WAF or rate limit, so tell the owner first and add `--pause 1` on prod. Each result is a hint to
-  confirm, and 0 results proves nothing (section D).
+- `takkub webscan https://<host>... [--source <dir>]` (hosts and code you own only; every tool
+  runs from a pinned Docker image): Nikto, Nuclei and testssl.sh check the public edge (leftover
+  files, known CVEs, misconfiguration, TLS); OWASP ZAP crawls every page it can reach, and with
+  `--auth-header Cookie` (value in `TAKKUB_WEBSCAN_AUTH`) it crawls as a logged-in user;
+  `--source` adds Semgrep, OSV-Scanner and Gitleaks on the code. The default `safe` profile
+  only looks and crawls, so it fits prod; `--profile full` attacks forms and parameters and is
+  for local and UAT (rule 10). A scan can trip a WAF or rate limit, so tell the owner first. The
+  report lists every tool that failed or stopped early: a missing tool is missing coverage, not
+  a pass. Each result is a hint to confirm, 0 results proves nothing (section D), and business
+  logic and cross-user access still need a source review (`security-audit`).
 
 ## C. Starting a new system
 

@@ -475,19 +475,39 @@
     requestAnimationFrame(reportSlot);
   }
 
-  // ── web scan panel (Nikto) ────────────────────────────────────────
+  // ── web scan panel (all engines) ────────────────────────────────────────
   function wsShell(w) {
     var opt = function (v, label) {
       return '<option value="' + v + '"' + (w.profile === v ? ' selected' : '') + '>' + label + '</option>';
     };
-    return '<div class="wsbox" data-hole>' +
-      '<div class="wshead"><b>' + I('search') + ' สแกนความปลอดภัยเว็บ (Nikto)</b>' +
+    var sz = U.wsSize && !U.wsMax ? ' style="width:' + U.wsSize.w + 'px;height:' + U.wsSize.h + 'px"' : '';
+    var maxIc = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+      (U.wsMax ? 'M6.5 2v4.5H2M9.5 14V9.5H14M6.5 6.5L2 2M9.5 9.5L14 14' : 'M6 2H2v4M10 14h4v-4M2 2l4.5 4.5M14 14l-4.5-4.5') + '"/></svg>';
+    return '<div class="wsbox' + (U.wsMax ? ' max' : '') + '" id="wsBox" data-hole' + sz + '>' +
+      '<div class="wshead"><b>' + I('search') + ' สแกนความปลอดภัยแบบลึก</b>' +
+      '<button class="ic" data-act="webscanMax" aria-label="' + (U.wsMax ? 'ย่อหน้าต่าง' : 'ขยายเต็มจอ') + '" title="' + (U.wsMax ? 'ย่อหน้าต่าง' : 'ขยายเต็มจอ') + ' (ลากมุมขวาล่างเพื่อปรับขนาดเองได้)">' + maxIc + '</button>' +
       '<button class="ic" data-act="webscanClose" aria-label="ปิด" title="ปิด">' + I('x', 14) + '</button></div>' +
       '<div class="wsform">' +
-      '<input id="wsUrl" class="in" placeholder="https://เว็บของคุณ.com" value="' + esc(w.url || '') + '" autocomplete="off" spellcheck="false">' +
-      '<select id="wsProfile" class="in" style="flex:none;width:auto">' + opt('safe', 'safe — ปลอดภัยกับ prod') + opt('full', 'full — ครบ (local/UAT)') + '</select>' +
+      '<input id="wsUrl" class="in" placeholder="https://เว็บของคุณ.com (หลายโดเมนคั่นด้วยเว้นวรรค)" value="' + esc(w.url || '') + '" autocomplete="off" spellcheck="false">' +
+      '<select id="wsProfile" class="in" style="flex:none;width:auto">' + opt('safe', 'safe — ดูและไล่หน้า ไม่โจมตี (ใช้กับ prod ได้)') + opt('full', 'full — โจมตีฟอร์มจริง (local/UAT เท่านั้น)') + '</select>' +
       '<button class="b pri" data-act="webscanStart">' + I('search') + 'สแกน</button>' +
       '</div>' +
+      '<div class="wsform wsopt">' +
+      ((w.projects || []).length ? '<select id="wsProj" class="in" style="flex:none;width:auto;max-width:240px" title="เลือกโปรเจค แล้วระบบใส่โฟลเดอร์ให้">' +
+        '<option value="">เลือกโปรเจค…</option>' + w.projects.map(function (p) {
+          return '<option value="' + esc(p.path) + '"' + (w.source && w.source === p.path ? ' selected' : '') + '>' + esc(p.label) + '</option>';
+        }).join('') + '</select>' : '') +
+      '<input id="wsSrc" class="in" placeholder="โฟลเดอร์ซอร์สโค้ด (ไม่ใส่ก็ได้) เลือกโปรเจคทางซ้าย หรือพิมพ์ path เอง" value="' + esc(w.source || '') + '" autocomplete="off" spellcheck="false">' +
+      '</div>' +
+      '<div class="wsform wsopt">' +
+      '<input id="wsAuthH" class="in" style="flex:0 1 190px;min-width:150px" placeholder="header ล็อกอิน เช่น Cookie" value="' + esc(w.authHeader || '') + '" autocomplete="off" spellcheck="false">' +
+      '<input id="wsAuthV" class="in" type="password" placeholder="ค่าของ header (ไม่ใส่ = สแกนแบบไม่ล็อกอิน)" autocomplete="off">' +
+      '</div>' +
+      '<div class="wsform wsopt">' +
+      '<input id="wsLogin" class="in" placeholder="URL หน้า login (ใช้กับ full · ไม่ใส่ = หาเอง) ตรวจว่าใส่รหัสผิดซ้ำได้ไม่จำกัดไหม" value="' + esc(w.loginUrl || '') + '" autocomplete="off" spellcheck="false">' +
+      '</div>' +
+      '<div class="wsform wsopt"><button class="b s" data-act="webscanAudit" title="วางคำสั่งให้ Lead ใช้สกิล security-audit ไล่ซอร์สโค้ด: สิทธิ์ข้ามผู้ใช้ และ logic ธุรกิจ ที่เครื่องมือสแกนจับไม่ได้">' + I('list') + 'ตรวจ logic และสิทธิ์จากซอร์ส (security-audit)</button></div>' +
+      '<div class="wshint">รัน Nikto + Nuclei + testssl + OWASP ZAP กับทุก URL (full เพิ่มตรวจหน้า login ว่าจำกัดจำนวนครั้งที่ใส่รหัสผิดไหม) และ Semgrep + OSV + Gitleaks กับซอร์ส · รอบเต็มใช้เวลา 15–40 นาที</div>' +
       '<label class="wschk"><input id="wsConfirm" type="checkbox"> ยืนยันว่าเป็นระบบของเรา/UAT (ต้องติ๊กถ้าใช้ full กับเว็บภายนอก — ห้ามยิง prod คนอื่น)</label>' +
       '<div id="wsLive"></div></div>';
   }
@@ -502,10 +522,19 @@
       var gc = (r.grade === 'A' || r.grade === 'B') ? 'var(--ok)' : r.grade === 'C' ? 'var(--warn)' : 'var(--err)';
       h += '<div class="wsgrade"><span class="wsg" style="color:' + gc + '">' + esc(r.grade) + '</span><span>คะแนน ' + r.score + '/100</span>' +
         (r.counts || []).map(function (c) { return '<span class="wspill" style="background:' + c.color + '">' + esc(c.sevTh) + ' ' + c.n + '</span>'; }).join('') +
-        (w.reportPath ? '<button class="b s" data-act="webscanOpenReport" style="margin-left:auto">เปิดรายงานเต็ม</button>' : '') + '</div>';
+        '<span class="sp"></span>' +
+        ((r.items || []).some(function (it) { return it.sev !== 'info'; }) ? '<button class="b pri" data-act="webscanCopyFix">' + I('copy') + 'คัดลอกสิ่งที่ต้องแก้</button>' : '') +
+        (w.reportPath ? '<button class="b s" data-act="webscanOpenReport">เปิดรายงานเต็ม</button>' : '') + '</div>';
+      var stTh = { ok: 'สำเร็จ', partial: 'ไม่ครบ', failed: 'ล้มเหลว', skipped: 'ข้าม' };
+      var stCls = { ok: 'ok', partial: 'wa', failed: 'er', skipped: '' };
+      if ((r.coverage || []).length) {
+        h += '<div class="wscov">' + r.coverage.map(function (c) {
+          return '<span class="ch ' + (stCls[c.status] || '') + '" title="' + esc((c.target || '') + (c.note ? ' — ' + c.note : '')) + '">' + esc(c.label) + ' · ' + (stTh[c.status] || '-') + ' · ' + c.count + '</span>';
+        }).join('') + '</div>';
+      }
       h += '<div class="wsitems">' + (r.items || []).map(function (it) {
         return '<div class="wsitem"><span class="wspill" style="background:' + it.color + '">' + esc(it.sevTh) + '</span>' +
-          '<div class="wsitemc"><div class="wswhere">' + esc(it.where) + '</div><div>' + esc(it.msg) + '</div>' +
+          '<div class="wsitemc"><div class="wswhere">' + esc(it.engine || '') + ' · ' + esc(it.where) + '</div><div>' + esc(it.msg) + '</div>' +
           '<div class="wsrisk">⚠ เสี่ยง: ' + esc(it.impact) + '</div><div class="wsfix">✔ แก้: ' + esc(it.fix) + '</div></div></div>';
       }).join('') + '</div>';
     }
@@ -522,6 +551,14 @@
     if (!U.wsBuilt) {
       el.innerHTML = wsShell(w); U.wsBuilt = true; cache.wsLive = undefined;
       var u = document.getElementById('wsUrl'); if (u) { u.focus(); }
+      // the user drags the corner: remember the size and tell Qt where the panel now is
+      var bx = document.getElementById('wsBox');
+      if (bx && window.ResizeObserver) {
+        new ResizeObserver(function () {
+          if (!U.wsMax && bx.style.width) U.wsSize = { w: bx.offsetWidth, h: bx.offsetHeight };
+          requestAnimationFrame(reportSlot);
+        }).observe(bx);
+      }
     }
     var live = wsLiveHtml(w);
     if (cache.wsLive !== live) {
@@ -613,12 +650,38 @@
       case 'sysAction': send('sysAction', { id: d.id }); closePop(); break;
       case 'webscanOpen': send('webscanOpen', {}); break;
       case 'webscanClose': send('webscanClose', {}); break;
+      case 'webscanMax':
+        U.wsMax = !U.wsMax;
+        var mb = document.getElementById('wsBox');
+        if (mb) { mb.classList.toggle('max', U.wsMax); el.title = U.wsMax ? 'ย่อหน้าต่าง' : 'ขยายเต็มจอ'; }
+        requestAnimationFrame(reportSlot);
+        break;
       case 'webscanOpenReport': send('webscanOpenReport', {}); break;
+      case 'webscanCopyFix': send('webscanCopyFix', {}); break;
+      case 'webscanAudit':
+        var asrc = (document.getElementById('wsSrc') || {}).value || '';
+        asrc = asrc.trim();
+        if (!asrc) { window.toast('ใส่โฟลเดอร์ซอร์สโค้ดก่อน'); var se = document.getElementById('wsSrc'); if (se) se.focus(); break; }
+        var aw = (S && S.webscan) || {};
+        var prompt = 'ใช้สกิล security-audit ตรวจซอร์สโค้ดที่ "' + asrc + '"\n' +
+          'เน้นสิ่งที่เครื่องมือสแกนอัตโนมัติจับไม่ได้:\n' +
+          '- สิทธิ์ข้ามผู้ใช้: ผู้ใช้ A อ่านหรือแก้ข้อมูลของผู้ใช้ B ผ่าน API ได้ไหม (ตรวจทุก endpoint ที่รับ id)\n' +
+          '- endpoint ที่ไม่ตรวจสิทธิ์หรือ role ฝั่งเซิร์ฟเวอร์\n' +
+          '- logic ธุรกิจ: ราคา ส่วนลด การจอง การจ่ายเงิน และลำดับขั้นตอนที่ข้ามได้\n' +
+          '- การจัดการ session และ token\n' +
+          (aw.fixPath ? 'ผลสแกนอัตโนมัติรอบล่าสุดอยู่ที่ "' + aw.fixPath + '" ใช้เป็นข้อมูลประกอบ ไม่ต้องรายงานซ้ำ\n' : '') +
+          'รายงานแต่ละข้อ: ระดับความรุนแรง ไฟล์และบรรทัด วิธีโจมตี และวิธีแก้ ห้ามแก้โค้ดจนกว่าจะสั่ง';
+        send('webscanClose', {});
+        $('ta').value = prompt; fit(); $('ta').focus();
+        window.toast('วางคำสั่งไว้ในช่องพิมพ์แล้ว ตรวจแล้วกดส่งให้ Lead');
+        break;
       case 'webscanStart':
         var wu = document.getElementById('wsUrl'), wp = document.getElementById('wsProfile'), wc = document.getElementById('wsConfirm');
         var url = wu ? wu.value.trim() : '';
-        if (!url) { window.toast('ใส่ URL ก่อน'); if (wu) wu.focus(); break; }
-        send('webscanStart', { url: url, profile: wp ? wp.value : 'safe', confirmRemoteFull: !!(wc && wc.checked) });
+        if (!url && !(document.getElementById('wsSrc') || {}).value) { window.toast('ใส่ URL หรือโฟลเดอร์ซอร์สก่อน'); if (wu) wu.focus(); break; }
+        var wsv = function (id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; };
+        if (wsv('wsAuthV') && !wsv('wsAuthH')) { window.toast('ใส่ชื่อ header ล็อกอินด้วย เช่น Cookie'); break; }
+        send('webscanStart', { url: url, profile: wp ? wp.value : 'safe', confirmRemoteFull: !!(wc && wc.checked), source: wsv('wsSrc'), loginUrl: wsv('wsLogin'), authHeader: wsv('wsAuthH'), authValue: wsv('wsAuthV') });
         break;
       case 'overview': case 'newProject': case 'newPane': case 'jumpWaiting': case 'shell': case 'doctor': case 'settings':
       case 'backlogDialog': case 'help': case 'tutorial': case 'logsDock': case 'editorDock': case 'answerInTerminal':
@@ -680,6 +743,11 @@
   });
   document.addEventListener('input', function (e) {
     if (e.target.id === 'palq' && U.pal) { U.pal.q = e.target.value; U.pal.focused = true; cache.pop = ''; var v = e.target.value; renderPop(); var q = $('palq'); q.focus(); q.setSelectionRange(v.length, v.length); requestAnimationFrame(reportSlot); }
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.id !== 'wsProj') return;
+    var src = document.getElementById('wsSrc');
+    if (src && e.target.value) { src.value = e.target.value; }
   });
   var ta = $('ta');
   ta.addEventListener('input', function () { taInputAt = Date.now(); fit(); });

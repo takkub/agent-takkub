@@ -155,7 +155,16 @@ _FALLBACK_FIX = "ยืนยันด้วยมือว่าเป็นช
 
 
 def classify(finding: dict) -> tuple[str, str, str]:
-    """Return (severity, impact_th, fix_th) for one Nikto finding."""
+    """Return (severity, impact_th, fix_th) for one finding. Nikto findings are
+    matched against RULES; every other engine states its own severity."""
+    engine = str(finding.get("engine") or "nikto")
+    if engine != "nikto":
+        from . import webscan_engines as eng
+
+        sev = finding.get("sev") if finding.get("sev") in SEVERITY_ORDER else "info"
+        impact = finding.get("impact") or eng.DEFAULT_IMPACT.get(engine, _FALLBACK_IMPACT)
+        fix = finding.get("fix") or eng.DEFAULT_FIX.get(engine, _FALLBACK_FIX)
+        return sev, impact, fix
     msg = str(finding.get("msg") or "")
     for rule in RULES:
         if rule.pattern.search(msg):
@@ -170,10 +179,17 @@ def counts(findings: list[dict]) -> dict[str, int]:
     return out
 
 
+# Many small findings must not bury the score: a site missing ten optional
+# headers is not as bad as one with a single SQL injection.
+_PENALTY_CAP = {"low": 15, "medium": 40}
+
+
 def score_and_grade(findings: list[dict]) -> tuple[int, str]:
     """0-100 score and an A-F grade. A clean scan is 100/A; `info`-only stays
-    100 because those are observations, not weaknesses."""
-    penalty = sum(_WEIGHT[classify(f)[0]] for f in findings)
+    100 because those are observations, not weaknesses. Low and medium
+    findings stop costing points at a cap; high and critical never do."""
+    by_sev = counts(findings)
+    penalty = sum(min(_WEIGHT[sev] * n, _PENALTY_CAP.get(sev, 10**6)) for sev, n in by_sev.items())
     score = max(0, 100 - penalty)
     grade = (
         "A"
@@ -193,7 +209,50 @@ def _esc(value: object) -> str:
     return html.escape(str(value or ""))
 
 
-def summarize(findings: list[dict]) -> dict:
+def engine_label(finding: dict) -> str:
+    from . import webscan_engines as eng
+
+    return eng.ENGINE_LABEL.get(str(finding.get("engine") or "nikto"), "Nikto")
+
+
+def fix_prompt(targets: list[str], findings: list[dict]) -> str:
+    """Plain text to paste to a developer or an AI agent: every finding that
+    needs a change, worst first, with where it is and how to close it."""
+    rows = []
+    for f in findings:
+        sev, impact, fix = classify(f)
+        if sev != "info":
+            rows.append((SEVERITY_ORDER.index(sev), sev, f, impact, fix))
+    rows.sort(key=lambda r: r[0])
+    head = "แก้ช่องโหว่จากผลสแกนความปลอดภัยของ " + ", ".join(targets)
+    if not rows:
+        return head + "\n\nไม่พบรายการที่ต้องแก้จากการสแกนรอบนี้ (มีแต่ข้อสังเกต)\n"
+    lines = [
+        head,
+        "",
+        f"มี {len(rows)} รายการ เรียงจากร้ายแรงที่สุด แก้ทีละข้อที่ต้นเหตุ ห้ามปิดอาการด้วยการซ่อนข้อความ error",
+        "",
+    ]
+    for i, (_, sev, f, impact, fix) in enumerate(rows, 1):
+        where = f"{f.get('method', '')} {f.get('url', '')}".strip()
+        lines.append(f"{i}. [{_SEV_TH[sev]}] {f.get('msg', '')}")
+        lines.append(f"   พบที่: {where or '-'} (ตรวจโดย {engine_label(f)})")
+        lines.append(f"   ความเสี่ยง: {impact}")
+        lines.append(f"   วิธีแก้: {fix}")
+        if f.get("references"):
+            lines.append(f"   อ้างอิง: {f['references']}")
+        lines.append("")
+    lines += [
+        "เมื่อแก้ครบ:",
+        "- ยืนยันแต่ละข้อกับระบบจริงว่าปิดแล้ว ข้อไหนเป็น false positive ให้บอกพร้อมหลักฐาน",
+        "- สแกนซ้ำด้วย takkub webscan ด้วยค่าเดิม แล้วรายงานคะแนนก่อนและหลัง",
+        "- ห้ามแก้บน production ตรงๆ ให้แก้ที่ UAT ทดสอบ แล้วค่อยขึ้นระบบจริง",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def summarize(findings: list[dict], coverage: list[dict] | None = None) -> dict:
     """A JSON-friendly result for the cockpit UI: score, grade, per-severity
     counts and each finding with its severity label, risk and fix."""
     score, grade = score_and_grade(findings)
@@ -205,6 +264,7 @@ def summarize(findings: list[dict]) -> dict:
                 "sev": sev,
                 "sevTh": _SEV_TH[sev],
                 "color": _SEV_COLOR[sev],
+                "engine": engine_label(f),
                 "where": f"{f.get('method', '')} {f.get('url', '')}".strip(),
                 "msg": str(f.get("msg") or ""),
                 "impact": impact,
@@ -222,6 +282,10 @@ def summarize(findings: list[dict]) -> dict:
             if by_sev[s]
         ],
         "items": rows,
+        "coverage": [
+            {k: c.get(k) for k in ("label", "target", "status", "note", "count", "seconds")}
+            for c in coverage or []
+        ],
     }
 
 
@@ -233,8 +297,11 @@ def build_html(
     cut_short: bool = False,
     not_covered: str = "",
     scanned_at: str | None = None,
+    coverage: list[dict] | None = None,
+    fix_text: str = "",
 ) -> str:
-    """A self-contained HTML report. `findings` is the raw Nikto list."""
+    """A self-contained HTML report. `findings` is the raw Nikto list, or the
+    merged list of every engine (each carrying its own `engine` and `sev`)."""
     scanned_at = scanned_at or time.strftime("%Y-%m-%d %H:%M:%S")
     score, grade = score_and_grade(findings)
     by_sev = counts(findings)
@@ -255,7 +322,8 @@ def build_html(
     body_rows = "".join(
         f"""<tr>
       <td><span class="sev" style="background:{_SEV_COLOR[sev]}">{_SEV_TH[sev]}</span></td>
-      <td class="where">{_esc(f.get("method"))} {_esc(f.get("url"))}</td>
+      <td class="where">{_esc(f.get("method"))} {_esc(f.get("url"))}
+        <div class="eng">{_esc(engine_label(f))}</div></td>
       <td>{_esc(f.get("msg"))}
         <div class="impact">⚠ เสี่ยง: {_esc(impact)}</div>{
             f'<div class="ref">อ้างอิง: <a href="{_esc(f.get("references"))}" rel="noreferrer noopener">{_esc(f.get("references"))}</a></div>'
@@ -267,15 +335,57 @@ def build_html(
         for sev, f, impact, fix in rows
     )
     if not rows:
-        body_rows = '<tr><td colspan="4" class="empty">ไม่พบรายการจากหน้า public ที่สแกน</td></tr>'
+        body_rows = '<tr><td colspan="4" class="empty">ไม่พบรายการจากการสแกนรอบนี้</td></tr>'
+
+    status_th = {"ok": "สำเร็จ", "partial": "ไม่ครบ", "failed": "ล้มเหลว", "skipped": "ข้าม"}
+    status_color = {
+        "ok": "#2f6f3e",
+        "partial": "#b26a00",
+        "failed": "#b00020",
+        "skipped": "#4a5568",
+    }
+    cov_rows = "".join(
+        f"""<tr><td><b>{_esc(c.get("label"))}</b><div class="eng">{_esc(c.get("scope"))}</div></td>
+      <td class="where">{_esc(c.get("target"))}</td>
+      <td><span class="sev" style="background:{status_color.get(c.get("status"), "#4a5568")}">{
+            status_th.get(c.get("status"), "-")
+        }</span></td>
+      <td>{_esc(c.get("count"))}</td><td>{_esc(c.get("note"))}</td></tr>"""
+        for c in coverage or []
+    )
+    cov_html = (
+        f"""<div class="box"><h2>เครื่องมือที่รันและสิ่งที่แต่ละตัวตรวจ</h2>
+    <table><thead><tr><th>เครื่องมือ</th><th>เป้าหมาย</th><th>ผล</th><th>รายการ</th><th>หมายเหตุ</th></tr></thead>
+    <tbody>{cov_rows}</tbody></table></div>"""
+        if coverage
+        else ""
+    )
+    fix_html = (
+        f"""<div class="box"><h2>สิ่งที่ต้องแก้ (คัดลอกไปสั่งงานทีมหรือ AI ได้เลย)</h2>
+    <button type="button" class="copy" onclick="copyFix(this)">คัดลอกทั้งหมด</button>
+    <textarea id="fix" readonly>{_esc(fix_text)}</textarea></div>
+<script>
+function copyFix(b) {{
+  var t = document.getElementById('fix'); t.select();
+  var done = function () {{ b.textContent = 'คัดลอกแล้ว'; setTimeout(function () {{ b.textContent = 'คัดลอกทั้งหมด'; }}, 1600); }};
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t.value).then(done, function () {{ document.execCommand('copy'); done(); }});
+  else {{ document.execCommand('copy'); done(); }}
+}}
+</script>"""
+        if fix_text
+        else ""
+    )
+    engines_used = (
+        " + ".join(dict.fromkeys(str(c.get("label")) for c in coverage)) if coverage else "Nikto"
+    )
 
     grade_color = "#2f6f3e" if grade in ("A", "B") else "#b26a00" if grade == "C" else "#b00020"
     notes = []
     if cut_short:
-        notes.append("⚠️ การสแกนหยุดเพราะครบเวลา (--maxtime) ผลอาจยังไม่ครบ")
+        notes.append("⚠️ มีเครื่องมือที่หยุดก่อนจบ (ครบเวลา หรือเป้าหมายตอบไม่ทัน) ผลอาจยังไม่ครบ")
     if cf:
         notes.append(
-            "ℹ️ เป้าหมายอยู่หลัง Cloudflare — Nikto ชนขอบ CDN ไม่ใช่เซิร์ฟเวอร์ตรงๆ "
+            "ℹ️ เป้าหมายอยู่หลัง Cloudflare — การสแกนจากภายนอกชนขอบ CDN ไม่ใช่เซิร์ฟเวอร์ตรงๆ "
             "และบาง test ถูก CDN กรอง ผลจึงไม่ครอบคลุมโค้ดหลังบ้าน"
         )
     note_html = (
@@ -317,7 +427,17 @@ def build_html(
             color:#334155; word-break:break-all; }}
   .fix {{ color:#1f3a2a; }}
   .impact {{ margin-top:5px; font-size:12.5px; color:#8a3a00; }}
-  .ref a {{ font-size:12px; }}
+  .ref a {{ font-size:12px; word-break:break-all; }}
+  table.main {{ table-layout:fixed; margin-top:18px; }}
+  table.main th:nth-child(1) {{ width:92px; }} table.main th:nth-child(2) {{ width:24%; }}
+  table.main th:nth-child(4) {{ width:28%; }}
+  .box table {{ box-shadow:none; }}
+  .eng {{ font-family:inherit; font-size:11.5px; color:#64748b; margin-top:3px; }}
+  textarea#fix {{ width:100%; height:260px; margin-top:10px; padding:10px; border-radius:8px;
+                  border:1px solid #d5dae1; font:12.5px/1.5 ui-monospace,Consolas,monospace;
+                  background:#f8fafc; color:#1a202c; resize:vertical; }}
+  .copy {{ background:#1e293b; color:#fff; border:0; border-radius:8px; padding:7px 14px;
+           font-size:13px; cursor:pointer; }}
   .empty {{ text-align:center; color:#4a5568; padding:22px; }}
   .box {{ background:#fff; border-radius:12px; padding:16px 18px; margin-top:18px;
           box-shadow:0 1px 3px rgba(0,0,0,.08); }}
@@ -331,7 +451,7 @@ def build_html(
   <header>
     <div>
       <h1>{_esc(target)}</h1>
-      <div class="meta">Nikto · โหมด {_esc(profile)} · {_esc(scanned_at)}</div>
+      <div class="meta">{_esc(engines_used)} · โหมด {_esc(profile)} · {_esc(scanned_at)}</div>
     </div>
     <div class="grade">
       <div class="g">{grade}</div>
@@ -341,7 +461,10 @@ def build_html(
 
   <div class="chips">{chips or '<span class="chip" style="background:#2f6f3e">ไม่พบรายการ</span>'}</div>
 
-  <table>
+  {cov_html}
+  {fix_html}
+
+  <table class="main">
     <thead><tr><th>ระดับ</th><th>จุดที่พบ</th><th>สิ่งที่เจอ</th><th>วิธีแก้ / ปิดช่องโหว่</th></tr></thead>
     <tbody>{body_rows}</tbody>
   </table>
@@ -353,6 +476,7 @@ def build_html(
 
   <footer>
     คะแนน = 100 ลบตามน้ำหนักของแต่ละรายการ (วิกฤต 40 · สูง 20 · กลาง 8 · ต่ำ 3 · ข้อสังเกต 0)
+    โดยระดับกลางหักรวมไม่เกิน 40 และระดับต่ำไม่เกิน 15
     · เกรด A≥90 B≥80 C≥70 D≥60 ไม่ถึง = F · รายงานนี้เป็นจุดตั้งต้น ไม่ใช่ใบรับรองความปลอดภัย
   </footer>
 </div>

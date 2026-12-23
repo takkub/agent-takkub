@@ -98,4 +98,4 @@ def test_html_notes_cloudflare_and_cutoff():
         findings=[_f("Cloudflare detected via cf-ray header")],
         cut_short=True,
     )
-    assert "Cloudflare" in html and "--maxtime" in html
+    assert "Cloudflare" in html and "ผลอาจยังไม่ครบ" in html
