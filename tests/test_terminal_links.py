@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PyQt6.QtCore import QUrl
+
 from agent_takkub.terminal_widget import _resolve_open_path
 
 
@@ -55,11 +57,15 @@ def test_url_click_and_copy_use_allowed_schemes(_qt_session_app, monkeypatch):
     terminal_mod.TerminalWidget._on_copy_url(pane, "https://example.com/path")
     # A clicked OSC 8 file:// hyperlink (Claude Code's [file] card) must be
     # routed through _on_open_path (which has the exec-guard), not dropped.
-    terminal_mod.TerminalWidget._on_open_url(pane, "file:///C:/private.txt")
+    file_uri = "file:///C:/private.txt"
+    terminal_mod.TerminalWidget._on_open_url(pane, file_uri)
     terminal_mod.TerminalWidget._on_copy_url(pane, "javascript:alert(1)")
     assert opens == ["https://example.com/path"]
     assert copied == ["https://example.com/path"]
-    assert opened_paths == ["C:/private.txt"]  # file:// delegated, not dropped
+    # file:// delegated, not dropped. QUrl.toLocalFile() renders a Windows-drive
+    # URI differently per OS ("C:/..." on Windows, "/C:/..." on Linux/macOS), so
+    # expect exactly what the handler hands to _on_open_path on THIS platform.
+    assert opened_paths == [QUrl(file_uri).toLocalFile()]
     assert events == [
         ("open_url", "https://example.com/path"),
         ("copy_url", "https://example.com/path"),
@@ -75,10 +81,9 @@ def test_osc8_file_url_with_tilde_delegates_to_open_path(_qt_session_app, monkey
     # home dir; the OSC 8 hyperlink carries an absolute file:// URI.
     opened_paths = []
     pane = SimpleNamespace(_log_link_event=lambda *a: None, _on_open_path=opened_paths.append)
-    terminal_mod.TerminalWidget._on_open_url(
-        pane, "file:///C:/Users/me/AppData/Local/Temp/report.html"
-    )
-    assert opened_paths == ["C:/Users/me/AppData/Local/Temp/report.html"]
+    file_uri = "file:///C:/Users/me/AppData/Local/Temp/report.html"
+    terminal_mod.TerminalWidget._on_open_url(pane, file_uri)
+    assert opened_paths == [QUrl(file_uri).toLocalFile()]
 
 
 def test_url_open_failure_is_reported(_qt_session_app, monkeypatch):
