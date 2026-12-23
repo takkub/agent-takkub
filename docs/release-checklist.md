@@ -38,8 +38,8 @@
 > gate report 2026-08-20 16:50 — report ย้ายไป `<DATA_HOME>/runtime/qa-reports/` แล้ว #436) — รอ gate จบก่อนค่อย bump
 
 - **CI ต้องเขียวครบทุก job** (`.github/workflows/ci.yml`) — **10 matrix jobs**:
-  `lint-and-test` รัน 3 OS (`windows-latest` · `macos-latest` · `ubuntu-latest`) และ
-  `installed-gate` รัน 2 OS (`windows-latest` · `macos-latest`) และ `npm-wrapper` รัน 3 OS
+  `lint-and-test` รัน 3 OS (`windows-latest` · `macos-15` · `ubuntu-latest`) และ
+  `installed-gate` รัน 2 OS (`windows-latest` · `macos-15`) และ `npm-wrapper` รัน 3 OS
   ตรวจ workflow ชื่อ `ci` ที่ตรง release commit และต้อง `completed/success` ก่อน publish
 - **installed-mode gate** (`tests/test_installed_mode_gate.py`) proves the ACTUAL packaged behavior
   (DATA_HOME/ASSETS_ROOT/CLI_BIN_DIR/pane-env/CLI wiring) works when running from a real installed
