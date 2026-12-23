@@ -97,7 +97,7 @@
         var sel = p.active ? 'border:2px solid var(--sel)' : '';
         h += '<button class="av t-' + tint(p.name) + '" data-act="switchProject" data-index="' + p.index + '" data-ctx="' + p.index + '" style="width:36px;height:36px;position:relative;cursor:pointer;' + sel + '" aria-label="โปรเจค ' + esc(p.name) + '" title="' + esc(p.name) + '">' + esc(p.ini) + dot + '</button>';
       });
-      h += '<span class="sp"></span>' + tunnelDot(S.nav || {}) + '<button class="ic bd" data-act="newProject" data-anchor="newProject" aria-label="New project" title="New project">' + I('plus') + '</button><button class="ic" data-act="railToggle" aria-label="ขยายแถบ" title="ขยายแถบ">' + I('side') + '</button>';
+      h += '<span class="sp"></span><button class="ic" data-act="webscanOpen" aria-label="สแกนเว็บ" title="สแกนความปลอดภัยเว็บ (Nikto)">' + I('search') + '</button>' + tunnelDot(S.nav || {}) + '<button class="ic bd" data-act="newProject" data-anchor="newProject" aria-label="New project" title="New project">' + I('plus') + '</button><button class="ic" data-act="railToggle" aria-label="ขยายแถบ" title="ขยายแถบ">' + I('side') + '</button>';
     } else {
       h = '<button class="b" data-act="overview" style="justify-content:flex-start;width:100%">' + I('grid') + 'ภาพรวมทุกโปรเจค</button>' +
         '<div class="r" style="margin-top:6px"><span class="lb">โปรเจค</span>' + tunnelDot(S.nav || {}) + '<span class="sp"></span>' + ((S.nav || {}).pmOpen ? '<button class="ic" data-act="pmClose" aria-label="ปิด PM" title="ปิด PM (ปิด session ของ PM — เปิดใหม่ได้ทุกเมื่อ)">' + I('x', 13) + '</button>' : '') + '<button class="ic" data-act="newProject" data-anchor="newProject" aria-label="เพิ่มโปรเจค" title="เพิ่มโปรเจค">' + I('plus') + '</button></div><div class="c scroll" style="gap:2px;flex:0 1 auto;max-height:42%">';
@@ -113,6 +113,7 @@
       h += '</div><div class="r" style="margin-top:6px"><span class="lb sp">ไฟล์</span><button class="ic" data-act="filesToggle" aria-expanded="' + U.files + '" aria-label="' + (U.files ? 'ซ่อนไฟล์' : 'แสดงไฟล์') + '" title="' + (U.files ? 'ซ่อนไฟล์ของโปรเจค' : 'แสดงไฟล์ของโปรเจค') + '"><span style="display:inline-flex;transform:rotate(' + (U.files ? '0' : '-90') + 'deg)">' + I('down', 13) + '</span></button></div>' +
         (U.files ? '<div id="fslot" class="ftree scroll" data-anchor="files" role="tree" aria-label="ไฟล์ของโปรเจค">' + fileTree(S.files || []) + '</div>' : '<span class="sp"></span>') +
         '<button class="b" data-act="newProject" style="width:100%;justify-content:center">' + I('plus') + 'New project</button>' +
+        '<button class="b g" data-act="webscanOpen" style="width:100%;justify-content:center" title="สแกนความปลอดภัยเว็บด้วย Nikto">' + I('search') + 'สแกนเว็บ</button>' +
         '<button class="b g" data-act="railToggle" style="width:100%;justify-content:center">' + I('side') + 'ย่อแถบ</button>';
     }
     var tree = document.getElementById('fslot'), sc = tree ? tree.scrollTop : 0;
@@ -470,8 +471,64 @@
     $('root').className = 'cp' + (S.theme === 'light' ? ' light' : '');
     $('slot').style.background = S.termBg || '';
     renderOffice();
-    renderRail(); renderTabs(); renderHdr(); renderComposer(); renderTasks(); renderFoot(); renderPop(); placeGutters();
+    renderRail(); renderTabs(); renderHdr(); renderComposer(); renderTasks(); renderFoot(); renderPop(); renderWebscan(); placeGutters();
     requestAnimationFrame(reportSlot);
+  }
+
+  // ── web scan panel (Nikto) ────────────────────────────────────────
+  function wsShell(w) {
+    var opt = function (v, label) {
+      return '<option value="' + v + '"' + (w.profile === v ? ' selected' : '') + '>' + label + '</option>';
+    };
+    return '<div class="wsbox">' +
+      '<div class="wshead"><b>' + I('search') + ' สแกนความปลอดภัยเว็บ (Nikto)</b>' +
+      '<button class="ic" data-act="webscanClose" aria-label="ปิด" title="ปิด">' + I('x', 14) + '</button></div>' +
+      '<div class="wsform">' +
+      '<input id="wsUrl" class="in" placeholder="https://เว็บของคุณ.com" value="' + esc(w.url || '') + '" autocomplete="off" spellcheck="false">' +
+      '<select id="wsProfile" class="in" style="flex:none;width:auto">' + opt('safe', 'safe — ปลอดภัยกับ prod') + opt('full', 'full — ครบ (local/UAT)') + '</select>' +
+      '<button class="b pri" data-act="webscanStart">' + I('search') + 'สแกน</button>' +
+      '</div>' +
+      '<label class="wschk"><input id="wsConfirm" type="checkbox"> ยืนยันว่าเป็นระบบของเรา/UAT (ต้องติ๊กถ้าใช้ full กับเว็บภายนอก — ห้ามยิง prod คนอื่น)</label>' +
+      '<div id="wsLive"></div></div>';
+  }
+  function wsLiveHtml(w) {
+    var st = w.status, h = '';
+    var badge = { running: ['กำลังสแกน…', 'var(--warn)'], done: ['เสร็จ', 'var(--ok)'], error: ['ผิดพลาด', 'var(--err)'], idle: ['', ''] }[st] || ['', ''];
+    if (st === 'running' || st === 'done' || st === 'error') {
+      h += '<div class="wsstatus"><span class="wspill" style="background:' + badge[1] + '">' + badge[0] + '</span>' + (w.msg ? '<span class="wsmsg">' + esc(w.msg) + '</span>' : '') + '</div>';
+    }
+    var r = w.result;
+    if (r) {
+      var gc = (r.grade === 'A' || r.grade === 'B') ? 'var(--ok)' : r.grade === 'C' ? 'var(--warn)' : 'var(--err)';
+      h += '<div class="wsgrade"><span class="wsg" style="color:' + gc + '">' + esc(r.grade) + '</span><span>คะแนน ' + r.score + '/100</span>' +
+        (r.counts || []).map(function (c) { return '<span class="wspill" style="background:' + c.color + '">' + esc(c.sevTh) + ' ' + c.n + '</span>'; }).join('') +
+        (w.reportPath ? '<button class="b s" data-act="webscanOpenReport" style="margin-left:auto">เปิดรายงานเต็ม</button>' : '') + '</div>';
+      h += '<div class="wsitems">' + (r.items || []).map(function (it) {
+        return '<div class="wsitem"><span class="wspill" style="background:' + it.color + '">' + esc(it.sevTh) + '</span>' +
+          '<div class="wsitemc"><div class="wswhere">' + esc(it.where) + '</div><div>' + esc(it.msg) + '</div>' +
+          '<div class="wsrisk">⚠ เสี่ยง: ' + esc(it.impact) + '</div><div class="wsfix">✔ แก้: ' + esc(it.fix) + '</div></div></div>';
+      }).join('') + '</div>';
+    }
+    // live log (always, so the user sees progress before results land)
+    var log = (w.log || []);
+    h += '<div class="wslog" id="wsLog">' + log.map(function (l) { return esc(l); }).join('\n') + '</div>';
+    return h;
+  }
+  function renderWebscan() {
+    var w = (S && S.webscan) || {};
+    var el = $('ws');
+    if (!w.open) { el.hidden = true; if (U.wsBuilt) { el.innerHTML = ''; U.wsBuilt = false; cache.wsLive = undefined; } return; }
+    el.hidden = false;
+    if (!U.wsBuilt) {
+      el.innerHTML = wsShell(w); U.wsBuilt = true; cache.wsLive = undefined;
+      var u = document.getElementById('wsUrl'); if (u) { u.focus(); }
+    }
+    var live = wsLiveHtml(w);
+    if (cache.wsLive !== live) {
+      cache.wsLive = live;
+      var box = document.getElementById('wsLive'); if (box) box.innerHTML = live;
+      var lg = document.getElementById('wsLog'); if (lg) lg.scrollTop = lg.scrollHeight;
+    }
   }
 
   window.setState = function (s) {
@@ -554,6 +611,15 @@
       case 'qpick': pickOption(+d.q, +d.o, d.multi === '1'); break;
       case 'answerSend': send('answer', { answers: (S.composer.question || []).map(function (q, i) { return U.qsel[i] || []; }) }); break;
       case 'sysAction': send('sysAction', { id: d.id }); closePop(); break;
+      case 'webscanOpen': send('webscanOpen', {}); break;
+      case 'webscanClose': send('webscanClose', {}); break;
+      case 'webscanOpenReport': send('webscanOpenReport', {}); break;
+      case 'webscanStart':
+        var wu = document.getElementById('wsUrl'), wp = document.getElementById('wsProfile'), wc = document.getElementById('wsConfirm');
+        var url = wu ? wu.value.trim() : '';
+        if (!url) { window.toast('ใส่ URL ก่อน'); if (wu) wu.focus(); break; }
+        send('webscanStart', { url: url, profile: wp ? wp.value : 'safe', confirmRemoteFull: !!(wc && wc.checked) });
+        break;
       case 'overview': case 'newProject': case 'newPane': case 'jumpWaiting': case 'shell': case 'doctor': case 'settings':
       case 'backlogDialog': case 'help': case 'tutorial': case 'logsDock': case 'editorDock': case 'answerInTerminal':
         send(name, {}); closePop(); break;

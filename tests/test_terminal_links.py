@@ -46,17 +46,39 @@ def test_url_click_and_copy_use_allowed_schemes(_qt_session_app, monkeypatch):
     monkeypatch.setattr(
         terminal_mod.QGuiApplication, "clipboard", lambda: SimpleNamespace(setText=copied.append)
     )
-    pane = SimpleNamespace(_log_link_event=lambda kind, value: events.append((kind, value)))
+    opened_paths = []
+    pane = SimpleNamespace(
+        _log_link_event=lambda kind, value: events.append((kind, value)),
+        _on_open_path=opened_paths.append,
+    )
     terminal_mod.TerminalWidget._on_open_url(pane, "https://example.com/path")
     terminal_mod.TerminalWidget._on_copy_url(pane, "https://example.com/path")
+    # A clicked OSC 8 file:// hyperlink (Claude Code's [file] card) must be
+    # routed through _on_open_path (which has the exec-guard), not dropped.
     terminal_mod.TerminalWidget._on_open_url(pane, "file:///C:/private.txt")
     terminal_mod.TerminalWidget._on_copy_url(pane, "javascript:alert(1)")
     assert opens == ["https://example.com/path"]
     assert copied == ["https://example.com/path"]
+    assert opened_paths == ["C:/private.txt"]  # file:// delegated, not dropped
     assert events == [
         ("open_url", "https://example.com/path"),
         ("copy_url", "https://example.com/path"),
     ]
+
+
+def test_osc8_file_url_with_tilde_delegates_to_open_path(_qt_session_app, monkeypatch):
+    from types import SimpleNamespace
+
+    import agent_takkub.terminal_widget as terminal_mod
+
+    # Claude Code's SendUserFile card points at a scratchpad path under the
+    # home dir; the OSC 8 hyperlink carries an absolute file:// URI.
+    opened_paths = []
+    pane = SimpleNamespace(_log_link_event=lambda *a: None, _on_open_path=opened_paths.append)
+    terminal_mod.TerminalWidget._on_open_url(
+        pane, "file:///C:/Users/me/AppData/Local/Temp/report.html"
+    )
+    assert opened_paths == ["C:/Users/me/AppData/Local/Temp/report.html"]
 
 
 def test_url_open_failure_is_reported(_qt_session_app, monkeypatch):

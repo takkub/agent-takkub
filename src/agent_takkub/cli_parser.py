@@ -1501,6 +1501,30 @@ def _add_docs_verify(sub: Any, c: ModuleType) -> None:
     sdv.set_defaults(func=c.cmd_docs_verify)
 
 
+def _add_webscan(sub: Any, c: ModuleType) -> None:
+    sw = sub.add_parser(
+        "webscan",
+        help="scan a web server you own with Nikto (Docker); default profile is safe for prod",
+    )
+    sw.add_argument("url", help="full URL of the host, e.g. https://app.example.com")
+    sw.add_argument(
+        "--profile",
+        choices=("safe", "full"),
+        default="safe",
+        help="safe (default): files, misconfig, info disclosure, versions only. "
+        "full: every test except DoS, fires injection probes (local/UAT only)",
+    )
+    sw.add_argument("--maxtime", type=int, default=600, help="seconds, 10-3600 (default 600)")
+    sw.add_argument("--pause", type=int, default=0, help="seconds between tests, 0-30")
+    sw.add_argument(
+        "--allow-remote-full",
+        action="store_true",
+        dest="allow_remote_full",
+        help="allow --profile full on a non-local host (your own UAT, never prod)",
+    )
+    sw.set_defaults(func=c.cmd_webscan)
+
+
 def _add_usage(sub: Any, c: ModuleType) -> None:
 
     su = sub.add_parser(
@@ -2394,6 +2418,7 @@ def build_parser(c: ModuleType) -> argparse.ArgumentParser:
     _add_service_stop(sub, c)
     _add_verify(sub, c)
     _add_docs_verify(sub, c)
+    _add_webscan(sub, c)
     _add_usage(sub, c)
     _add_audit_skills(sub, c)
     _add_skills(sub, c)

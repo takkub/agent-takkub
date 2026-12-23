@@ -40,6 +40,7 @@ from PyQt6.QtCore import (
     pyqtSlot,
 )
 from PyQt6.QtGui import (
+    QDesktopServices,
     QGuiApplication,
     QImage,
     QKeySequence,
@@ -227,6 +228,7 @@ class ChromeHost(OfficeCommands, QWidget):
     """Central widget: the chrome view + the (re-laid) ProjectNav terminal area."""
 
     notice = pyqtSignal(str)  # a toast from any thread
+    webscanTick = pyqtSignal()  # webscan worker thread → repaint on the Qt thread
 
     def __init__(self, mw: Any, nav: QWidget) -> None:
         super().__init__(mw)
@@ -254,6 +256,19 @@ class ChromeHost(OfficeCommands, QWidget):
         self._file_feeds: set[int] = set()
         self._freeze: QLabel | None = None
         self._frozen = False
+        # Web-scan panel (Nikto via Docker). All in memory so build_state stays
+        # free of file I/O on the Qt thread (see cockpit-webengine-ui-traps).
+        self._webscan: dict[str, Any] = {
+            "open": False,
+            "status": "idle",  # idle | running | done | error
+            "url": "",
+            "profile": "safe",
+            "log": [],
+            "result": None,
+            "reportPath": "",
+            "msg": "",
+        }
+        self._webscan_busy = False
 
         self._view = QWebEngineView(self)
         self._channel = QWebChannel(self)
@@ -311,6 +326,7 @@ class ChromeHost(OfficeCommands, QWidget):
 
         self._view_modes: dict[str, str] = {}
         self.notice.connect(self.toast)  # worker threads report through this
+        self.webscanTick.connect(self.schedule_push)  # queued: thread → Qt repaint
         if isinstance(mw, QObject):
             # dev builds kept the mode in the store dev and prod share
             _qs.remove("webchrome/view_mode")
@@ -646,6 +662,82 @@ class ChromeHost(OfficeCommands, QWidget):
 
     def cmd_overview(self, _a: dict) -> None:
         self._mw._on_open_pm_clicked()
+
+    # ── web scan (Nikto via Docker) ─────────────────────────────────────
+    def cmd_webscanOpen(self, _a: dict) -> None:
+        self._webscan["open"] = True
+
+    def cmd_webscanClose(self, _a: dict) -> None:
+        self._webscan["open"] = False
+
+    def cmd_webscanStart(self, a: dict) -> None:
+        import threading
+
+        if self._webscan_busy:
+            return
+        url = str(a.get("url") or "").strip()
+        profile = "full" if a.get("profile") == "full" else "safe"
+        confirm = bool(a.get("confirmRemoteFull"))
+        ws = self._webscan
+        ws.update(
+            {
+                "open": True,
+                "status": "running",
+                "url": url,
+                "profile": profile,
+                "log": [f"$ webscan {url} --profile {profile}"],
+                "result": None,
+                "reportPath": "",
+                "msg": "",
+            }
+        )
+        self._webscan_busy = True
+        self.schedule_push()
+        threading.Thread(
+            target=self._webscan_worker, args=(url, profile, confirm), daemon=True
+        ).start()
+
+    def cmd_webscanOpenReport(self, _a: dict) -> None:
+        path = (self._webscan.get("reportPath") or "").strip()
+        if path:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _webscan_worker(self, url: str, profile: str, confirm: bool) -> None:
+        ws = self._webscan
+
+        def on_line(line: str) -> None:
+            if line.strip():
+                ws["log"].append(line)
+                if len(ws["log"]) > 400:
+                    del ws["log"][:-400]
+                self.webscanTick.emit()
+
+        try:
+            from . import webscan, webscan_report
+
+            res = webscan.run_scan(
+                url,
+                profile=profile,
+                maxtime_s=webscan.DEFAULT_MAXTIME_S,
+                pause_s=1,
+                allow_remote_full=confirm,
+                on_line=on_line,
+            )
+        except Exception as exc:  # WebscanError and anything unexpected
+            ws["status"] = "error"
+            ws["msg"] = str(exc)
+        else:
+            if res.get("ok"):
+                ws["status"] = "done"
+                ws["result"] = webscan_report.summarize(res.get("findings") or [])
+                ws["reportPath"] = res.get("report_html") or ""
+                ws["msg"] = res.get("msg") or ""
+            else:
+                ws["status"] = "error"
+                ws["msg"] = res.get("msg") or "สแกนไม่สำเร็จ"
+        finally:
+            self._webscan_busy = False
+            self.webscanTick.emit()
 
     @staticmethod
     def _read_w(qs, key: str, lo: int, hi: int, default: int) -> int:
@@ -1219,6 +1311,7 @@ def build_state(mw: Any, host: ChromeHost) -> dict:
         "nav": _build_nav(mw),
         "usage": _build_usage(mw),
         "files": _build_files(mw, host),
+        "webscan": host._webscan,
     }
 
     tab = mw._current_tab() if cur >= 0 else None

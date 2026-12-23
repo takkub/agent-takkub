@@ -35,6 +35,11 @@ _ALLOWLIST: dict[str, str] = {
     "report_builder.py": "generates standalone customer/dev/boss HTML reports viewed in a "
     "browser (#626), not a Qt surface; its light+dark palette is self-contained in the "
     "report CSS, same as design_review_html.py",
+    "webscan_report.py": "two self-contained palettes: the standalone Nikto HTML report's "
+    "own CSS (browser, not a Qt surface, same as report_builder.py) and _SEV_COLOR — a "
+    "SEMANTIC severity palette (critical=red … info=grey) that is identical in light and "
+    "dark by design, shared with the scan panel's pills; identity data, not chrome theming, "
+    "same rationale as roles.py / issues.py",
     "settings_management/pages/roles_page.py": "the role-color input's default TEXT value "
     "(identity data typed into a QLineEdit, not chrome styling)",
     "token_meter.py": "_USAGE_FALLBACK — the Qt-free fallback ramp for usage_color(); even a "

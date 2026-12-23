@@ -4157,6 +4157,25 @@ def cmd_docs_verify(args: argparse.Namespace) -> dict:
     return {"ok": True, "msg": f"{len(broken)} broken ref(s)"}
 
 
+def cmd_webscan(args: argparse.Namespace) -> dict:
+    """`takkub webscan <url>`: Nikto scan of a web server we own (Docker)."""
+    from . import webscan
+
+    res = webscan.run_scan(
+        args.url,
+        profile=args.profile,
+        maxtime_s=args.maxtime,
+        pause_s=args.pause,
+        allow_remote_full=args.allow_remote_full,
+    )
+    if res["ok"]:
+        print(webscan.format_summary(res["findings"]))
+        print(f"\nรายงาน HTML (เปิดในเบราว์เซอร์): {res['report_html']}")
+        print(f"ข้อมูลดิบ (JSON): {res['report']}")
+        print(webscan.NOT_COVERED)
+    return {"ok": res["ok"], "msg": res["msg"]}
+
+
 def cmd_usage(args: argparse.Namespace) -> dict:
     """`takkub usage [--days N | --month YYYY-MM] [--provider p]` (#507).
 

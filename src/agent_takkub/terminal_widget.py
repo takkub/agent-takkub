@@ -1167,9 +1167,21 @@ class TerminalWidget(QWidget):
         """
         u = (uri or "").strip()
         url = QUrl(u)
-        # M3#13: drop file:// — a clicked file:// URL bypasses _on_open_path's
-        # confinement + exec-extension guards and would hand an arbitrary local
-        # path straight to the OS opener. Web/mail schemes only.
+        # A clicked OSC 8 `file://` hyperlink — e.g. Claude Code's "[file] …"
+        # attachment card, which xterm's linkHandler routes here instead of
+        # through the plain-path link provider. Dropping it (the old M3#13
+        # behaviour) read as a dead click with nothing logged. Route it through
+        # _on_open_path so the SAME existence / exec-guard / open-or-reveal
+        # dispatch applies — file:// is still never handed to the OS opener
+        # directly, so the M3#13 concern (running an executable) stays closed.
+        if url.isValid() and url.scheme().lower() == "file":
+            local = url.toLocalFile()
+            if local:
+                self._on_open_path(local)
+            else:
+                self._log_link_event("open_path_miss", u)
+            return
+        # Web/mail schemes only past here.
         if not url.isValid() or url.scheme().lower() not in {"http", "https", "mailto"}:
             return
         if url.scheme().lower() in {"http", "https"} and not url.host():

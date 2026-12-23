@@ -1,6 +1,6 @@
 {
   "generated_by": "grimp 3.14",
-  "module_count": 398,
+  "module_count": 400,
   "modules": [
     {
       "module": "agent_takkub",
@@ -120,9 +120,10 @@
         "agent_takkub.usage_ledger",
         "agent_takkub.verify",
         "agent_takkub.verify_ladder",
+        "agent_takkub.webscan",
         "agent_takkub.worktree_manager"
       ],
-      "fan_in": 53,
+      "fan_in": 54,
       "fan_out": 0
     },
     {
@@ -696,13 +697,14 @@
         "agent_takkub.user_profile",
         "agent_takkub.verify",
         "agent_takkub.verify_ladder",
+        "agent_takkub.webscan",
         "agent_takkub.worktree_manager"
       ],
       "imported_by": [
         "agent_takkub.__main__"
       ],
       "fan_in": 1,
-      "fan_out": 71
+      "fan_out": 72
     },
     {
       "module": "agent_takkub.cli_parser",
@@ -6625,7 +6627,9 @@
         "agent_takkub.usage_shared",
         "agent_takkub.web_lock",
         "agent_takkub.web_office",
-        "agent_takkub.web_office_actions"
+        "agent_takkub.web_office_actions",
+        "agent_takkub.webscan",
+        "agent_takkub.webscan_report"
       ],
       "imported_by": [
         "agent_takkub.agent_pane",
@@ -6634,7 +6638,7 @@
         "agent_takkub.web_office"
       ],
       "fan_in": 4,
-      "fan_out": 17
+      "fan_out": 19
     },
     {
       "module": "agent_takkub.web_lock",
@@ -6692,6 +6696,29 @@
       ],
       "fan_in": 1,
       "fan_out": 6
+    },
+    {
+      "module": "agent_takkub.webscan",
+      "imports": [
+        "agent_takkub._win_console",
+        "agent_takkub.webscan_report"
+      ],
+      "imported_by": [
+        "agent_takkub.cli",
+        "agent_takkub.web_chrome"
+      ],
+      "fan_in": 2,
+      "fan_out": 2
+    },
+    {
+      "module": "agent_takkub.webscan_report",
+      "imports": [],
+      "imported_by": [
+        "agent_takkub.web_chrome",
+        "agent_takkub.webscan"
+      ],
+      "fan_in": 2,
+      "fan_out": 0
     },
     {
       "module": "agent_takkub.work_discipline",

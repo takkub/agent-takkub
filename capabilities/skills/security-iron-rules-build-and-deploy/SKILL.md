@@ -72,6 +72,11 @@ applies to (no container, no proxy), and say so.
   `frame-ancestors`, no `x-powered-by`. A script policy needs every page re-tested.
 - Domains that send mail have SPF and DMARC records.
 - Database, cache and admin ports are not reachable from outside.
+- `takkub webscan https://<host>` (Nikto in Docker, hosts you own only): leftover files, default
+  pages, server misconfiguration, outdated server software. The default `safe` profile sends no
+  injection probes and fits prod; `--profile full` is for local and UAT (rule 10). It can trip a
+  WAF or rate limit, so tell the owner first and add `--pause 1` on prod. Each result is a hint to
+  confirm, and 0 results proves nothing (section D).
 
 ## C. Starting a new system
 
