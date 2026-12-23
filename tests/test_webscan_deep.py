@@ -335,3 +335,18 @@ def test_parser_accepts_many_urls_and_source():
     assert args.urls == ["https://a.example", "https://b.example"]
     assert (args.source, args.auth_header, args.profile) == ("src", "Cookie", "safe")
     assert not hasattr(args, "auth_value")  # the secret is never a flag
+
+
+def test_version_pattern_stays_fast_on_a_long_bad_value():
+    """Code-scanning alert 70: the old pattern took exponential time on a long
+    run of digits followed by a character it rejects."""
+    import time
+
+    for good in ("1.2.3", "v1.2", "1.2.3rc1", "1.2.3-beta.1", "1.2.3+build5", "1.2.3.4.5.6"):
+        assert eng._VERSION_RE.match(good), good
+    for bad in ("1", "abc", "a1b2c3d4e5f6a7b8", "1.2.3-", "1.2..3", "1.2.3_4"):
+        assert not eng._VERSION_RE.match(bad), bad
+    started = time.perf_counter()
+    for hostile in ("1.0" + "0" * 5000 + "!", "1.0" + ".0" * 5000 + "!", "1.0" + "-a" * 5000 + "!"):
+        assert not eng._VERSION_RE.match(hostile)
+    assert time.perf_counter() - started < 2

@@ -362,7 +362,9 @@ def _cvss_sev(value: object) -> str:
 
 
 # a release number, not a commit hash (OSV lists both as "fixed")
-_VERSION_RE = re.compile(r"^v?\d+(\.\d+){1,4}([.\-+]?[A-Za-z0-9]+)*$")
+# Every part starts with a character the part before it cannot end on, so one
+# string matches in only one way (no backtracking blow-up on a long bad value).
+_VERSION_RE = re.compile(r"^v?\d+(\.\d+){1,4}(?:[A-Za-z][A-Za-z0-9]*)?([.\-+][A-Za-z0-9]+)*$")
 _SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
 
