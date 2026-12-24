@@ -919,7 +919,10 @@ def reclaim_unwritable_claude_dirs(config_dir: Path) -> list[str]:
                     f = os.path.join(root, name)
                     if not os.path.islink(f):
                         os.chmod(f, os.stat(f).st_mode | 0o600)
-        except OSError:
+        except OSError as exc:
+            import logging
+
+            logging.getLogger(__name__).warning("could not reclaim %s: %r", rel, exc)
             continue
         reclaimed.append(str(path))
     return reclaimed

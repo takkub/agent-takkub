@@ -166,13 +166,16 @@ def test_unwritable_claude_dirs_are_reclaimed_without_data_loss(tmp_path: Path) 
     (cfg / "session-env").mkdir()
     for d in (cfg / "projects" / "p", cfg / "projects", cfg / "session-env"):
         os.chmod(d, 0o500)  # stands in for root:staff 755 — not writable by us
+    seen_writable = os.access(cfg / "projects", os.W_OK | os.X_OK)
     try:
         reclaimed = user_profile.reclaim_unwritable_claude_dirs(cfg)
     finally:
         for d in cfg.rglob("*"):
             if d.is_dir():
                 os.chmod(d, 0o700)
-    assert sorted(Path(p).name for p in reclaimed) == ["projects", "session-env"]
+    assert sorted(Path(p).name for p in reclaimed) == ["projects", "session-env"], (
+        f"0o500 dir reported writable={seen_writable}; left: {sorted(p.name for p in cfg.iterdir())}"
+    )
     assert os.access(cfg / "projects" / "p", os.W_OK)
     assert (cfg / "projects" / "p" / "s.jsonl").read_text(encoding="utf-8") == "line\n"
     assert len(list(cfg.glob("projects.unwritable-*"))) == 1  # original kept aside
