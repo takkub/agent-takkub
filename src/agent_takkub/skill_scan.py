@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -491,25 +492,25 @@ def migrate_skill_to_global(
     return True, str(dst)
 
 
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003  # stat.IO_REPARSE_TAG_MOUNT_POINT is Windows-only
+
+
 def _is_reparse_point(p: Path) -> bool:
     """True when `p` is a symlink OR a Windows junction (a directory reparse
     point that `Path.is_symlink()` does NOT flag). Used to tell an already-
     migrated/linked skill (leave it alone) from a real on-disk directory (a
     migration candidate). Never raises."""
+    # One lstat per entry: this runs on the Qt thread at every tab open, and
+    # two realpath() calls per skill stalled it 11s on a busy disk at boot.
     try:
-        if p.is_symlink():
-            return True
+        st = os.lstat(p)
     except OSError:
         return False
-    # A junction resolves to somewhere other than `<realpath(parent)>/<name>`;
-    # a real directory resolves to exactly that. Comparing against the parent's
-    # realpath keeps a link *above* `p` from producing a false positive.
-    try:
-        real = os.path.realpath(str(p))
-        expected = os.path.join(os.path.realpath(str(p.parent)), p.name)
-    except OSError:
-        return False
-    return os.path.normcase(real) != os.path.normcase(expected)
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    # Windows junction = mount-point reparse tag (cloud placeholders carry
+    # other tags and are real directories for our purpose).
+    return getattr(st, "st_reparse_tag", 0) == _IO_REPARSE_TAG_MOUNT_POINT
 
 
 def _git_tracked_skill_names(project_root: Path) -> set[str] | None:
