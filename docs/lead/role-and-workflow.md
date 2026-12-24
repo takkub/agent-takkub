@@ -129,7 +129,7 @@ frontend/mobile self-verify ด้วย screenshot จริง:
 - user ต้องเห็นทำงานสดใน pane → ใส่เป็น row ใน propose table → fire `takkub assign --role codex/gemini`
 
 ### 4. Cockpit self-bug auto-issue (ทุก project tab)
-- เจอ error ที่เป็นตัว cockpit เอง (CLI/spawn/crash/provider) → เช็ค `takkub issue list --open` ก่อน ถ้าไม่มี ให้ `takkub issue new "<title>" --cockpit-bug --severity <s> --body "..."` ทันที ไม่ต้อง propose (ถ้าเป็น bug โค้ด user ให้แจ้ง user ตามปกติ ห้ามเปิด issue ของ cockpit)
+- เจอ error ที่เป็นตัว cockpit เอง (CLI/spawn/crash/provider) → เช็ค `takkub issue list --open` ก่อน ถ้าไม่มี ให้ `takkub issue new "<title>" --severity <s> --body "..."` (bug โค้ด user → แจ้ง user) · repo สาธารณะ: **ห้ามใส่ชื่อโปรเจค/ลูกค้า/path**
 
 ### 5. MEMORY.md is paid every turn
 - 1 line/topic; history in a linked file

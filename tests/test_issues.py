@@ -153,7 +153,8 @@ def test_new_issue_builds_correct_labels() -> None:
         labels_arg = mock_ensure.call_args[0][0]
     assert "severity:high" in labels_arg
     assert "role:backend" in labels_arg
-    assert "noticed-in:unirecon" in labels_arg
+    # The cockpit tracker is public: the project name never becomes a label.
+    assert not any(lbl.startswith("noticed-in:") for lbl in labels_arg)
     assert "cockpit" in labels_arg
 
 

@@ -1,6 +1,6 @@
 {
   "generated_by": "grimp 3.14",
-  "module_count": 402,
+  "module_count": 403,
   "modules": [
     {
       "module": "agent_takkub",
@@ -941,6 +941,7 @@
         "agent_takkub.headless_window",
         "agent_takkub.hook_wiring",
         "agent_takkub.impact_contract",
+        "agent_takkub.issue_scrub",
         "agent_takkub.issues",
         "agent_takkub.lead_context",
         "agent_takkub.lead_inbox",
@@ -1031,7 +1032,7 @@
         "agent_takkub.worktree_manager",
         "agent_takkub.worktree_reuse"
       ],
-      "fan_in": 136,
+      "fan_in": 137,
       "fan_out": 3
     },
     {
@@ -3152,13 +3153,25 @@
       "fan_out": 2
     },
     {
+      "module": "agent_takkub.issue_scrub",
+      "imports": [
+        "agent_takkub.config"
+      ],
+      "imported_by": [
+        "agent_takkub.issues"
+      ],
+      "fan_in": 1,
+      "fan_out": 1
+    },
+    {
       "module": "agent_takkub.issues",
       "imports": [
         "agent_takkub",
         "agent_takkub._win_console",
         "agent_takkub.config",
         "agent_takkub.core.storage.layout",
-        "agent_takkub.core.storage.v2_target"
+        "agent_takkub.core.storage.v2_target",
+        "agent_takkub.issue_scrub"
       ],
       "imported_by": [
         "agent_takkub.auto_issue_capture",
@@ -3168,7 +3181,7 @@
         "agent_takkub.update_worker"
       ],
       "fan_in": 5,
-      "fan_out": 5
+      "fan_out": 6
     },
     {
       "module": "agent_takkub.job_object_manager",

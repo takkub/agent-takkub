@@ -463,6 +463,13 @@ def new_issue(
     if severity not in _SEVERITY_VALUES:
         raise ValueError(f"severity must be one of {_SEVERITY_VALUES}, got {severity!r}")
 
+    if cockpit_bug:
+        # The cockpit tracker is public: no project name, no path, and no
+        # `noticed-in:<project>` label ever leaves the machine.
+        from .issue_scrub import scrub_public
+
+        title, body, noticed_in = scrub_public(title), scrub_public(body), None
+
     detect_cwd, repo, use_local = _resolve_repo_for_op(
         cwd, cockpit_bug, f"new issue '{title[:40]}'"
     )
@@ -747,6 +754,10 @@ def close_issue(
     instead (CLI: `--no-cockpit-bug`).
     """
     number = _parse_issue_number(issue_id)
+    if cockpit_bug and note:
+        from .issue_scrub import scrub_public
+
+        note = scrub_public(note)
     if local:
         detect_cwd, repo, use_local = cwd, "", True
     else:
