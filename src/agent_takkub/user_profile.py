@@ -910,15 +910,18 @@ def reclaim_unwritable_claude_dirs(config_dir: Path) -> list[str]:
             continue
         aside = path.with_name(f"{path.name}.unwritable-{int(time.time())}")
         try:
-            path.rename(aside)
-            shutil.copytree(aside, path, symlinks=True, dirs_exist_ok=True)
-            # copytree carries the old modes over — make the copy ours to write.
-            for root, _dirs, files in os.walk(path):
-                os.chmod(root, os.stat(root).st_mode | 0o700)
-                for name in files:
-                    f = os.path.join(root, name)
-                    if not os.path.islink(f):
-                        os.chmod(f, os.stat(f).st_mode | 0o600)
+            try:
+                path.rename(aside)
+            except OSError:
+                # macOS 15 refuses to rename a directory we cannot write.
+                # One we own only needs its mode fixed, in place.
+                if path.stat().st_uid != os.geteuid():
+                    raise
+                _make_tree_writable(path)
+            else:
+                shutil.copytree(aside, path, symlinks=True, dirs_exist_ok=True)
+                # copytree carries the old modes over — make the copy ours to write.
+                _make_tree_writable(path)
         except OSError as exc:
             import logging
 
@@ -926,6 +929,15 @@ def reclaim_unwritable_claude_dirs(config_dir: Path) -> list[str]:
             continue
         reclaimed.append(str(path))
     return reclaimed
+
+
+def _make_tree_writable(path: Path) -> None:
+    for root, _dirs, files in os.walk(path):
+        os.chmod(root, os.stat(root).st_mode | 0o700)
+        for name in files:
+            f = os.path.join(root, name)
+            if not os.path.islink(f):
+                os.chmod(f, os.stat(f).st_mode | 0o600)
 
 
 def ensure_curated_claude_config_dir(

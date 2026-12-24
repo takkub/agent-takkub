@@ -178,4 +178,6 @@ def test_unwritable_claude_dirs_are_reclaimed_without_data_loss(tmp_path: Path) 
     )
     assert os.access(cfg / "projects" / "p", os.W_OK)
     assert (cfg / "projects" / "p" / "s.jsonl").read_text(encoding="utf-8") == "line\n"
-    assert len(list(cfg.glob("projects.unwritable-*"))) == 1  # original kept aside
+    # Original kept aside — or, where the OS refuses the rename (macOS 15),
+    # the directory we own is fixed in place and nothing is copied.
+    assert len(list(cfg.glob("projects.unwritable-*"))) <= 1
