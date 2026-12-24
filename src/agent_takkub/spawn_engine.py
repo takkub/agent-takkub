@@ -497,6 +497,12 @@ def _prepare_spawn_system_prompt(
 _TASK_EXECUTION_CONTEXT = """
 \n## Task execution and report contract
 Confirm the requested outcome and inspect prior failure evidence before changing code.
+State the assumptions you are acting on; when the task has two readings that
+lead to different changes, ask Lead before picking one.
+Write the least code that meets the task: no features, options or abstractions
+nobody asked for. Change only what the task needs — every changed line must
+trace to it; leave nearby code, style and comments alone and report unrelated
+problems under REMAINING without fixing them.
 Do not repeat an edit or test with no new hypothesis. After two attempts with
 the same symptom, send Lead the observed facts and the next diagnostic check.
 Verify the outcome where possible. Report: STATUS; CHANGED paths; EVIDENCE from
