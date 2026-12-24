@@ -69,6 +69,13 @@ def test_ordinary_text_and_urls_are_untouched() -> None:
     assert scrub_public(text) == text
 
 
+def test_folders_below_a_project_name_are_removed_and_scrub_is_stable() -> None:
+    once = scrub_public("ดู shopx/atlantic/api/ และ runtime/sessions/2026-11-04/shopx/devops-1.md")
+    assert "atlantic" not in once and "devops-1" not in once
+    assert "runtime/sessions/2026-11-04/<project>/<path>" in once
+    assert scrub_public(once) == once
+
+
 def test_new_issue_sends_only_scrubbed_text_and_no_project_label() -> None:
     with (
         patch("agent_takkub.issues._ensure_labels") as ensure,

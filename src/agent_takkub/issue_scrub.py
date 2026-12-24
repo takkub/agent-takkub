@@ -51,7 +51,7 @@ _ABS_PATH_RE = re.compile(
     r"(?:(?<![\w<])[A-Za-z]:[\\/]+"  # C:\x  c:/x
     r"|\\\\[\w.$-]+[\\/]+"  # \\server\share
     r"|(?<![\w<])~[\\/]+"  # ~/x
-    r"|(?<![\w.:/\\<])/(?=[\w.@~+-]+[\\/]))" + _PATH_BODY  # /home/x
+    r"|(?<![\w.:/\\<>])/(?=[\w.@~+-]+[\\/]))" + _PATH_BODY  # /home/x
 )
 # A tail worth keeping: the cockpit package, or a library under site-packages.
 _KEEP_TAIL_RE = re.compile(
@@ -63,6 +63,8 @@ _REL_PATH_RE = re.compile(
     r"((?:[\\/]+[\w.@+-]+)+\.[A-Za-z][A-Za-z0-9]{0,7})((?::\d+)?)(?![\w])"
 )
 _STASH_RE = re.compile(r"\x00(\d+)\x00")
+# What follows a project name in a path is that project's own folder layout.
+_PROJECT_TAIL_RE = re.compile(re.escape(PROJECT_MARK) + r"[\\/]+(?!<path>)" + _PATH_BODY)
 
 
 @functools.lru_cache(maxsize=1)
@@ -152,4 +154,4 @@ def scrub_public(text: str) -> str:
             text,
             flags=re.IGNORECASE,
         )
-    return text
+    return _PROJECT_TAIL_RE.sub(lambda m: f"{PROJECT_MARK}/{PATH_MARK}", text)
