@@ -19,6 +19,7 @@ skill is never read for mutation, renamed, archived or merged.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -89,6 +90,7 @@ def atomic_write_text(path: Path, text: str) -> None:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         os.replace(tmp, path)
+        _RECORD_CACHE.clear()
     except BaseException:
         try:
             os.unlink(tmp)
@@ -176,6 +178,40 @@ def _iter_skill_dirs(root: Path):
         yield d
 
 
+# The learned-skill index is rendered on the Qt thread at every spawn, and
+# three file opens per skill stalled it for up to 13s on a busy disk. A skill
+# whose SKILL.md and sidecar are unchanged (mtime + size) is served from here;
+# every write through this module drops the cache.
+_RECORD_CACHE: dict[tuple[str, str], tuple[tuple, bool, SkillRecord | None]] = {}
+
+
+def _file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _managed_and_record(skill_dir: Path, layer: str) -> tuple[bool, SkillRecord | None]:
+    key = (str(skill_dir), layer)
+    stamp = (_file_stamp(skill_dir / SKILL_FILE), _file_stamp(skill_dir / SIDECAR))
+    hit = _RECORD_CACHE.get(key)
+    if hit is None or hit[0] != stamp:
+        rec = load_record(skill_dir, layer)
+        managed = rec is not None and rec.sidecar.get("managed_by") == MANAGED_BY
+        if rec is None:
+            managed = is_managed(skill_dir)
+        hit = (stamp, managed, rec)
+        _RECORD_CACHE[key] = hit
+    rec = hit[2]
+    if rec is not None:  # callers mutate records — hand out a copy
+        rec = SkillRecord(
+            rec.name, rec.layer, rec.dir, rec.description, rec.body, copy.deepcopy(rec.sidecar)
+        )
+    return hit[1], rec
+
+
 def list_skills(project_ns: str, *, managed_only: bool = True) -> list[SkillRecord]:
     """Live skills of both layers (project first). `managed_only=False`
     also returns foreign skill NAMES (sidecar empty) so callers can avoid
@@ -187,10 +223,9 @@ def list_skills(project_ns: str, *, managed_only: bool = True) -> list[SkillReco
         except ValueError:
             continue
         for d in _iter_skill_dirs(root):
-            managed = is_managed(d)
+            managed, rec = _managed_and_record(d, layer)
             if managed_only and not managed:
                 continue
-            rec = load_record(d, layer)
             if rec is not None:
                 if not managed:
                     rec.sidecar = {}

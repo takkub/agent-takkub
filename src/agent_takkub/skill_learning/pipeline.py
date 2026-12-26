@@ -74,8 +74,12 @@ def _run_id(kind: str) -> str:
     """Unique per process even inside one millisecond: a skipped run and the
     parked episode retried right after it got the same id on a fast machine,
     and the second run's lesson was dropped (Ubuntu CI, 2.3.9)."""
-    ms = int(time.time() * 1000) % 1000
-    return f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}-{ms:03d}{next(_run_seq) % 100:02d}"
+    # One clock reading for both parts (#1216): with two, a run at .999 got
+    # the next second's stamp, sorted after later runs, and the parked-episode
+    # retry ("oldest first") picked the wrong one.
+    now = time.time()
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
+    return f"{stamp}-{kind}-{int(now * 1000) % 1000:03d}{next(_run_seq) % 100:02d}"
 
 
 def _runs_dir(project_ns: str) -> Path:

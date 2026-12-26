@@ -400,6 +400,24 @@ def list_shares(project: str | None) -> list[ShareRecord]:
     return out
 
 
+def list_all_shares() -> list[tuple[str, ShareRecord]]:
+    """`(project, record)` for every published report of every project in
+    this cockpit's data home, project then name order. A project folder that
+    has no share index, or whose name is not a valid project, is skipped."""
+    base = _config.RUNTIME_DIR / "exports"
+    try:
+        names = sorted(e.name for e in os.scandir(base) if e.is_dir())
+    except OSError:
+        return []
+    out: list[tuple[str, ShareRecord]] = []
+    for ns in names:
+        try:
+            out.extend((ns, record) for record in list_shares(ns))
+        except ReportError:
+            continue
+    return out
+
+
 def revoke(name: str, project: str | None, *, delete: bool = False) -> bool:
     """Drop the share record (link dies immediately — `resolve()` can no
     longer find a token to match). `delete=True` also removes the stored
@@ -522,6 +540,15 @@ def remote_config_mtime() -> float | None:
         return None
 
 
+def remote_is_up() -> bool:
+    """Remote control enabled AND its tunnel process alive right now — the
+    only state in which a report link opens from outside this machine."""
+    from . import tunnel as _tunnel_mod
+    from .config import RemoteConfig
+
+    return bool(RemoteConfig.load().enabled and _tunnel_mod.is_tunnel_alive())
+
+
 def remote_status_text() -> str:
     """Thai status line `takkub report publish|list|rotate` print every
     time (user directive 2026-08-23, forwarded via Lead): a report URL only
@@ -530,11 +557,7 @@ def remote_status_text() -> str:
     link look identical to a live one. Disk-only (no IPC to the running
     cockpit process) — `RemoteConfig.load()` reads `remote.json`, `tunnel.
     is_tunnel_alive()` reads the tunnel's own pid file."""
-    from . import tunnel as _tunnel_mod
-    from .config import RemoteConfig
-
-    cfg = RemoteConfig.load()
-    if cfg.enabled and _tunnel_mod.is_tunnel_alive():
+    if remote_is_up():
         return "Remote: เปิดอยู่ (tunnel up) → URL ใช้ได้"
     return (
         "Remote: ปิดอยู่ → ลิงก์นี้ยังเปิดจากนอกไม่ได้ เปิด Remote ก่อน "

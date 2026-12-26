@@ -20,6 +20,7 @@ import pathlib
 import re
 import secrets
 import sys
+import threading
 import time
 import uuid as _uuid
 from collections.abc import Callable
@@ -654,11 +655,47 @@ def _skill_roots_for_project(project_ns: str, pane_cwd: str | None = None) -> li
             # `git worktree remove` / `reset --hard` there deleted the store.
             wt = _managed_worktree_cwd(project_ns, pane_cwd)
             if wt is not None:
-                ensure_project_skill_links(wt, project_ns, copy=True)
+                _copy_worktree_skills_bounded(wt, project_ns)
         except Exception:
             _log.exception("could not repair project skill links; spawning without them")
     roots.append(REPO_ROOT)
     return roots
+
+
+_WT_SKILL_COPY_WAIT_S = 2.0
+_wt_skill_copies: dict[str, threading.Thread] = {}
+
+
+def _copy_worktree_skills_bounded(wt: pathlib.Path, project_ns: str) -> None:
+    """Copy the skills into a worktree checkout without holding the Qt thread.
+
+    #1363: a fresh worktree gets every skill copied, and on a busy disk that
+    copytree held the Qt thread 11.7s during spawn. The copy runs on a worker
+    and the caller waits at most `_WT_SKILL_COPY_WAIT_S`; past that the pane
+    boots while the copy finishes (a CLI takes longer than that to start).
+    One copy per worktree at a time, so two spawns never write the same tree."""
+    key = str(wt)
+    worker = _wt_skill_copies.get(key)
+    if worker is None or not worker.is_alive():
+
+        def _run() -> None:
+            try:
+                from .skill_scan import ensure_project_skill_links
+
+                ensure_project_skill_links(wt, project_ns, copy=True)
+            except Exception:
+                _log.exception("could not copy skills into worktree %s", wt)
+
+        worker = threading.Thread(target=_run, name="wt-skill-copy", daemon=True)
+        _wt_skill_copies[key] = worker
+        worker.start()
+    worker.join(_WT_SKILL_COPY_WAIT_S)
+    if worker.is_alive():
+        _log.warning(
+            "worktree skill copy still running after %.0fs; pane boots while it finishes: %s",
+            _WT_SKILL_COPY_WAIT_S,
+            wt,
+        )
 
 
 def _managed_worktree_cwd(project_ns: str, pane_cwd: str | None) -> pathlib.Path | None:

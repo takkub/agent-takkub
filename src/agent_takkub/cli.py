@@ -2872,6 +2872,59 @@ def cmd_report(args: argparse.Namespace) -> dict:
                         "ลอง `takkub report relink`"
                     )
             return {"ok": True, "msg": "\n".join(lines)}
+        if action == "index":
+            import webbrowser
+            from datetime import datetime
+
+            from agent_takkub.report_builder import build_reports_index
+
+            def _local(iso: str | None, empty: str) -> str:
+                if not iso:
+                    return empty
+                try:
+                    return datetime.fromisoformat(iso).astimezone().strftime("%Y-%m-%d %H:%M")
+                except (ValueError, TypeError):
+                    return str(iso)
+
+            cfg_mtime = reports_mod.remote_config_mtime()
+            rows = []
+            for ns, r in reports_mod.list_all_shares():
+                try:
+                    created_ts = datetime.fromisoformat(r.created).timestamp()
+                except (ValueError, TypeError):
+                    created_ts = None
+                rows.append(
+                    {
+                        "project": ns,
+                        "name": r.name,
+                        "label": r.label,
+                        "created": _local(r.created, "-"),
+                        "expires": _local(r.expires, "ไม่หมดอายุ"),
+                        "url": reports_mod.build_url(ns, r.name, r.token),
+                        "expired": not reports_mod.is_active(r),
+                        "stale": cfg_mtime is not None
+                        and created_ts is not None
+                        and created_ts < cfg_mtime,
+                    }
+                )
+            remote_up = reports_mod.remote_is_up()
+            page = build_reports_index(
+                rows, remote_up=remote_up, generated=datetime.now().strftime("%Y-%m-%d %H:%M")
+            )
+            out = Path(args.out or config.RUNTIME_DIR / "exports" / "_report-index" / "index.html")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(page, encoding="utf-8")
+            active = [r for r in rows if not r["expired"]]
+            lines = [
+                status_line,
+                f"รายงานที่เผยแพร่ {len(rows)} ใบ ใน {len({r['project'] for r in rows})} โปรเจค "
+                f"(ยังไม่หมดอายุ {len(active)} ใบ)",
+                f"หน้าสรุป: {out}",
+            ]
+            if getattr(args, "open", False):
+                webbrowser.open(out.resolve().as_uri())
+                lines.append("เปิดในเบราว์เซอร์แล้ว")
+            return {"ok": True, "msg": "\n".join(lines)}
         if action == "relink":
             records = [r for r in reports_mod.list_shares(project) if reports_mod.is_active(r)]
             lines = [status_line]

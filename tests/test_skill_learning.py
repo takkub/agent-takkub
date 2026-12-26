@@ -912,9 +912,18 @@ def test_run_ids_differ_inside_one_millisecond(monkeypatch):
     """Two runs in the same millisecond shared an id, so the second one's
     result overwrote the first (seen as a dropped lesson on the Ubuntu runner)."""
     monkeypatch.setattr(pipeline.time, "time", lambda: 1_800_000_000.123)
-    monkeypatch.setattr(pipeline.time, "strftime", lambda _fmt: "20261221-000000")
+    monkeypatch.setattr(pipeline.time, "strftime", lambda _fmt, _t=None: "20261221-000000")
     ids = [pipeline._run_id("reflect") for _ in range(5)]
     assert len(set(ids)) == 5 and ids == sorted(ids)
+
+
+def test_run_id_sorts_in_time_order_across_a_second_boundary_1216(monkeypatch):
+    """#1216: ms and the second came from two clock readings, so a run at
+    .999 could carry the next second and sort after a later run."""
+    readings = iter([100.9995, 101.0030])
+    monkeypatch.setattr(pipeline.time, "time", lambda: next(readings))
+    first, second = pipeline._run_id("reflect"), pipeline._run_id("reflect")
+    assert first < second
 
 
 def test_no_provider_parks_the_episode_then_retries_when_one_is_back_993(_ready, monkeypatch):

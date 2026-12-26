@@ -306,6 +306,32 @@ def test_limit_concurrency_true_caps_direct_jest(tmp_path: Path) -> None:
     assert test_check.cmd[1:] == ["run", "test", "--", "--maxWorkers=50%"]
 
 
+def test_limit_concurrency_pnpm_gets_no_separator_before_runner_flags_1312(
+    tmp_path: Path,
+) -> None:
+    """#1312: pnpm forwards a literal `--` to the script, so jest read
+    `--maxWorkers=50%` as a test path pattern and ran 0 tests."""
+    _pkg(tmp_path, {"test": "jest"}, devDependencies={"jest": "^29.0.0"})
+    (tmp_path / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+    checks = detect_stack(tmp_path, limit_concurrency=True)
+    test_check = next(c for c in checks if c.name == "test")
+    assert Path(test_check.cmd[0]).stem.lower() == "pnpm"
+    assert "--" not in test_check.cmd
+    assert test_check.cmd[-1] == "--maxWorkers=50%"
+
+    from agent_takkub.qa_gate import _serial_retry_cmd
+
+    retry = _serial_retry_cmd(["pnpm", "run", "test"], "jest", tmp_path, {})
+    assert retry == ["pnpm", "run", "test", "--runInBand"]
+    assert _serial_retry_cmd(["npm", "run", "test"], "jest", tmp_path, {}) == [
+        "npm",
+        "run",
+        "test",
+        "--",
+        "--runInBand",
+    ]
+
+
 def test_limit_concurrency_true_leaves_script_with_own_pool_flag_alone(tmp_path: Path) -> None:
     """A script that already pins concurrency itself must not get a second,
     possibly conflicting flag forced onto it."""

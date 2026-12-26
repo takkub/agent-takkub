@@ -93,6 +93,7 @@ takkub issue new "<title>" --no-cockpit-bug --body "..."  # opt-out: ลง repo
 takkub mcp|plugins list·allow·deny·reset·add·remove    # ปรับ MCP/plugin policy ต่อ role (mutation lead-only)
 takkub report publish <file> [--name n] [--project p] [--expires 30d|12h|none] [--label "..."]  # (#367, lead only) แชร์ไฟล์ standalone (.html/.png/.jpg/.svg/.pdf/.json/.md) ผ่าน share-token URL บน tunnel domain ของ cockpit เอง แทน Claude Artifact URL — ชื่อเดิม republish = ไฟล์ใหม่ token เดิม (ลิงก์ไม่เปลี่ยน); ปฏิเสธ HTML ที่มี external <script>/<link>/<img> (ต้อง standalone จริง)
 takkub report list [--project p]                       # ดูรายการ report ที่ publish แล้ว + URL แต่ละอัน
+takkub report index [--out f.html] [--open]             # หน้าเดียวรวม report ที่ publish ของทุกโปรเจค: สถานะ ลิงก์ คำสั่งปิดลิงก์
 takkub report revoke <name> [--project p] [--delete]    # ตัดลิงก์ (token ตาย) — ไฟล์ยังอยู่เว้นแต่ใส่ --delete
 takkub report rotate <name> [--project p]               # ออก token ใหม่ — ลิงก์เก่าตายทันที ลิงก์ใหม่ใช้ได้
 takkub report relink [--project p]                      # (#451) พิมพ์ลิงก์ปัจจุบัน (secret_path ตอนนี้) ของทุก report ที่ยัง active — ใช้เมื่อ Remote ถูก Disable/re-pair แล้ว secret เปลี่ยน

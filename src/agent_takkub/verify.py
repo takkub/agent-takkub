@@ -132,6 +132,19 @@ def pm_run(pm: str, script: str) -> list[str]:
     return [_exe(pm), "run", script]
 
 
+def with_script_args(cmd: list[str], extra: list[str]) -> list[str]:
+    """Append *extra* to a `<pm> run <script>` command so the script gets them.
+
+    #1312: pnpm forwards everything after the script name, including a literal
+    `--`; jest/vitest then read the flags behind it as test path patterns and
+    run 0 tests. npm and bun strip the `--` and need it (checked against pnpm
+    10.32, npm 11.8, bun 1.3). yarn is left on the npm form: not verified.
+    pnpm older than 7 needed the `--` and is not supported here."""
+    if "--" in cmd or Path(cmd[0]).stem.lower() == "pnpm":
+        return [*cmd, *extra]
+    return [*cmd, "--", *extra]
+
+
 def pm_exec(pm: str, *args: str) -> list[str]:
     """Run a locally-installed binary (`tsc`, `eslint`) through the package
     manager's own exec path so it resolves from node_modules/.bin."""
@@ -394,7 +407,7 @@ def _node_script_command(
     if limit_concurrency:
         extra = _direct_runner_concurrency_args(cwd, pkg, script_value)
         if extra:
-            return [*pm_run(pm, script), "--", *extra], None
+            return with_script_args(pm_run(pm, script), extra), None
     return pm_run(pm, script), None
 
 

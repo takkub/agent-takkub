@@ -863,6 +863,14 @@ def _add_report(sub: Any, c: ModuleType) -> None:
     sr_list = sr_sub.add_parser("list", help="show published reports for a project")
     sr_list.add_argument("--project", default=None)
     sr_list.set_defaults(func=c.cmd_report)
+    sr_index = sr_sub.add_parser(
+        "index",
+        help="build one page listing every published report of every project, "
+        "with state, link and the command that takes it offline",
+    )
+    sr_index.add_argument("--out", default=None, help="where to write the page")
+    sr_index.add_argument("--open", action="store_true", help="open the page in the browser")
+    sr_index.set_defaults(func=c.cmd_report)
     sr_revoke = sr_sub.add_parser(
         "revoke", help="kill a report's link (file stays unless --delete)"
     )
@@ -882,13 +890,14 @@ def _add_report(sub: Any, c: ModuleType) -> None:
     sr_relink.add_argument("--project", default=None)
     sr_relink.set_defaults(func=c.cmd_report)
     sr_build = sr_sub.add_parser(
-        "build", help="build a report from content directory (customer/dev/boss types) (#626)"
+        "build", help="build a report from content directory (customer/dev/boss/runbook) (#626)"
     )
     sr_build.add_argument(
         "--type",
         required=True,
-        choices=["customer", "dev", "boss"],
-        help="report type: customer (user manual) / dev (technical) / boss (executive summary)",
+        choices=["customer", "dev", "boss", "runbook"],
+        help="report type: customer (user manual) / dev (technical) / boss (executive summary) / "
+        "runbook (multi-page step-by-step guide with checklists)",
     )
     sr_build.add_argument(
         "--content", required=True, help="directory with content.html, images.txt, etc."

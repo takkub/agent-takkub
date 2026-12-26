@@ -1,4 +1,4 @@
-"""Central report builder for 3 report types: customer/dev/boss.
+"""Central report builder for 4 report types: customer/dev/boss/runbook.
 
 Usage:
     from agent_takkub.report_builder import build_report
@@ -175,6 +175,246 @@ REPORT_KIT_CSS = """
   }
 """
 
+# Interactive kit, every report type: copy button on code blocks, print
+# button, tick-able checklists with a progress meter, collapsible numbered
+# steps — plus the full-screen multi-page layout of `--type runbook`.
+# Colours come from the template's variables only (dark mode and --accent
+# follow for free). `overflow-wrap:anywhere` stays banned: it cuts Thai words.
+INTERACTIVE_CSS = """
+  pre.cmd,pre.tpl{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+    font:.85rem/1.5 ui-monospace,Consolas,monospace;margin:10px 0 0;white-space:pre-wrap;overflow-wrap:break-word}
+  .rk-code{margin:10px 0 0}
+  .rk-code-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--line);
+    color:var(--muted);font-size:.78rem;padding:4px 6px 4px 12px;border-radius:10px 10px 0 0}
+  .rk-code>pre{margin:0;border-top:0;border-radius:0 0 10px 10px}
+  .rk-btn{font:inherit;font-size:.88rem;color:var(--ink);background:var(--paper);border:1px solid var(--line);
+    border-radius:9px;padding:5px 12px;cursor:pointer}
+  .rk-btn:hover{border-color:var(--accent);color:var(--accent)}
+  .rk-code-bar .rk-btn{font-size:.78rem;padding:2px 10px}
+  .rk-bar{display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap;margin:0 0 14px}
+  .rk-menu{display:none;margin-right:auto}
+  ul.checklist{list-style:none;padding:0;margin:8px 0}
+  label.check{display:flex;gap:10px;align-items:flex-start;padding:6px 0;cursor:pointer}
+  label.check input{width:18px;height:18px;margin:5px 0 0;flex:none;accent-color:var(--member)}
+  label.check:has(:checked){color:var(--member)}
+  .rk-meter{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 14px;
+    margin:16px 0 6px;font-size:.95rem}
+  .rk-meter small{flex-basis:100%;color:var(--muted)}
+  .rk-track{height:7px;background:var(--line);border-radius:8px;margin:0 0 16px;overflow:hidden}
+  .rk-track div{height:100%;background:var(--member);border-radius:inherit}
+  section.page{counter-reset:step;margin-bottom:32px}
+  details.step{background:var(--paper);border:1px solid var(--line);border-radius:14px;margin:12px 0;
+    counter-increment:step;padding-bottom:1px}
+  details.step>summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;
+    gap:12px;padding:14px 18px;font-weight:700;font-size:1.05rem;cursor:pointer;list-style:none}
+  details.step>summary::-webkit-details-marker{display:none}
+  details.step>summary::before{content:counter(step,decimal-leading-zero);background:var(--accent-soft);
+    color:var(--accent);border-radius:10px;min-width:38px;line-height:38px;text-align:center;font-size:.95rem}
+  details.step.done>summary::before{background:var(--member);color:var(--paper)}
+  details.step>summary::after{content:"⌄";color:var(--muted)}
+  details.step[open]>summary::after{transform:rotate(180deg)}
+  details.step[open]>summary{border-bottom:1px solid var(--line);margin-bottom:12px}
+  details.step>:not(summary){margin-left:18px;margin-right:18px}
+  details.step>:last-child:not(summary){margin-bottom:16px}
+  .at{font-size:.76rem;font-weight:600;background:var(--bg);border:1px solid var(--line);color:var(--muted);
+    border-radius:7px;padding:2px 9px}
+  .rk-next{display:inline-block;margin-top:14px;background:var(--accent);color:var(--on-accent);
+    border-radius:10px;padding:9px 18px;text-decoration:none;font-weight:600}
+  body:has(.rb){padding:0}
+  .rb{display:grid;grid-template-columns:272px minmax(0,1fr);min-height:100vh}
+  .rb-nav{background:var(--paper);border-right:1px solid var(--line);padding:22px 14px;position:sticky;top:0;
+    height:100vh;overflow:auto}
+  .rb-brand{font-weight:700;font-size:1.1rem;line-height:1.35;padding:0 10px 14px;
+    border-bottom:1px solid var(--line);margin-bottom:10px}
+  .rb-brand small{display:block;font-weight:400;color:var(--muted);font-size:.85rem;margin-top:4px}
+  .rb-group{font-size:.76rem;font-weight:700;color:var(--muted);margin:16px 10px 6px}
+  .rb-nav a{display:flex;gap:10px;align-items:baseline;padding:9px 10px;border-radius:10px;color:inherit;
+    text-decoration:none;font-size:.97rem}
+  .rb-nav a i{font-style:normal;font-size:.78rem;font-weight:700;color:var(--muted);min-width:1.6em}
+  .rb-nav a:hover{background:var(--bg)}
+  .rb-nav a[aria-current="true"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .rb-main{padding:clamp(14px,2.4vw,36px);min-width:0}
+  .rb.js section.page:not(.on){display:none}
+  @media (max-width:850px){
+    .rb{display:block;min-height:0}
+    .rb-nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}
+    .rb.js .rb-nav{display:none}
+    .rb.js .rb-nav.show{display:block}
+    .rk-menu{display:inline-block}
+    details.step>summary{grid-template-columns:auto minmax(0,1fr) auto;padding:12px 14px}
+    details.step>summary .at{grid-column:2;grid-row:2;justify-self:start}
+    details.step>:not(summary){margin-left:14px;margin-right:14px}
+  }
+  @media print{
+    .rb{display:block}
+    .rb-nav,.rk-bar,.rk-btn,.rk-meter,.rk-track,.rk-next{display:none!important}
+    .rb.js section.page:not(.on){display:block}
+    section.page{break-before:page}
+    section.page:first-of-type{break-before:auto}
+    pre,label.check{break-inside:avoid}
+  }
+"""
+
+INTERACTIVE_JS = """<script>
+(function(){
+  var d=document, rb=d.querySelector('.rb'), main=d.querySelector('.rb-main')||d.body;
+  function all(s,r){return [].slice.call((r||d).querySelectorAll(s));}
+  function el(tag,cls,text){var e=d.createElement(tag); if(cls)e.className=cls; if(text)e.textContent=text; return e;}
+  function btn(text,fn,cls){var b=el('button','rk-btn'+(cls?' '+cls:''),text); b.type='button';
+    b.addEventListener('click',function(){fn(b);}); return b;}
+
+  /* code blocks: copy button; a template (pre.tpl) is labelled and never copyable */
+  all('pre.cmd,pre.ev,pre.tpl').forEach(function(p){
+    var tpl=p.classList.contains('tpl'), w=el('div','rk-code'), bar=el('div','rk-code-bar');
+    bar.appendChild(el('span','',tpl?'ตัวอย่าง · ต้องแทนค่าก่อนใช้':(p.getAttribute('data-shell')||'')));
+    if(!tpl) bar.appendChild(btn('คัดลอก',function(b){
+      function done(t){b.textContent=t; setTimeout(function(){b.textContent='คัดลอก';},2200);}
+      function select(){var r=d.createRange(); r.selectNodeContents(p); var s=getSelection();
+        s.removeAllRanges(); s.addRange(r); done('กด Ctrl+C');}
+      try{navigator.clipboard.writeText(p.textContent).then(function(){done('คัดลอกแล้ว');},select);}
+      catch(e){select();}
+    }));
+    p.parentNode.insertBefore(w,p); w.appendChild(bar); w.appendChild(p);
+  });
+
+  /* checklists */
+  all('ul.checklist>li').forEach(function(li){
+    var l=el('label','check'), c=el('input'), s=el('span'); c.type='checkbox';
+    while(li.firstChild) s.appendChild(li.firstChild);
+    l.appendChild(c); l.appendChild(s); li.appendChild(l);
+  });
+  var boxes=all('label.check input'), pages=all('section.page'), scopes=pages.length?pages:[main];
+  var key='rk-check:'+location.pathname+':'+d.title+':'+boxes.length, canStore=false;
+  try{var saved=localStorage.getItem(key)||''; canStore=true;
+    boxes.forEach(function(c,i){c.checked=saved.charAt(i)==='1';});}catch(e){}
+  var meters=[];
+  scopes.forEach(function(sc){
+    if(!sc.querySelector('label.check input')) return;
+    var m=el('div','rk-meter'), b=el('b'), t=el('div','rk-track'), bar=el('div');
+    b.setAttribute('aria-live','polite'); t.appendChild(bar); m.appendChild(b);
+    m.appendChild(btn('เริ่มเช็กลิสต์ใหม่',function(){
+      if(!confirm('ล้างรายการที่ติ๊กไว้ในหน้านี้?')) return;
+      all('label.check input',sc).forEach(function(c){c.checked=false;}); count();
+    }));
+    m.appendChild(el('small','',canStore?'รายการที่ติ๊กเก็บในเบราว์เซอร์นี้เท่านั้น':'รายการที่ติ๊กจะหายเมื่อปิดหน้านี้'));
+    var hero=sc.querySelector('.hero');
+    var anchor=(sc.classList.contains('page')&&hero)?hero.nextSibling:sc.querySelector('ul.checklist,details.step');
+    var host=anchor?anchor.parentNode:sc;
+    host.insertBefore(m,anchor); host.insertBefore(t,anchor);
+    meters.push({sc:sc,b:b,bar:bar});
+  });
+  function count(){
+    meters.forEach(function(m){
+      var n=all('label.check input',m.sc), k=n.filter(function(c){return c.checked;}).length;
+      m.b.textContent='ตรวจแล้ว '+k+' / '+n.length+' ข้อ'; m.bar.style.width=(100*k/n.length)+'%';
+    });
+    all('details.step').forEach(function(s){
+      var n=all('label.check input',s);
+      s.classList.toggle('done',n.length>0&&n.every(function(c){return c.checked;}));
+    });
+    if(canStore) try{localStorage.setItem(key,boxes.map(function(c){return c.checked?'1':'0';}).join(''));}catch(e){}
+  }
+  d.addEventListener('change',function(e){ if(e.target&&e.target.type==='checkbox') count(); });
+  count();
+
+  /* runbook pages */
+  var cur=0, nav=d.querySelector('.rb-nav'), links=all('.rb-nav a');
+  function go(i){
+    cur=i;
+    pages.forEach(function(p,k){p.classList.toggle('on',k===i);});
+    links.forEach(function(a,k){a.setAttribute('aria-current',k===i?'true':'false');});
+    if(nav) nav.classList.remove('show');
+  }
+  function fromHash(){
+    var t=location.hash.length>1?d.getElementById(decodeURIComponent(location.hash.slice(1))):null;
+    var pg=t&&t.closest?t.closest('section.page'):null, i=pg?pages.indexOf(pg):0;
+    go(i<0?0:i);
+    if(t&&t!==pg) t.scrollIntoView(); else window.scrollTo(0,0);
+  }
+  if(rb&&pages.length){
+    rb.classList.add('js');
+    pages.forEach(function(p,k){
+      if(!p.querySelector('details.step[open]')){var f=p.querySelector('details.step'); if(f) f.open=true;}
+      if(k<pages.length-1){
+        var a=el('a','rk-next','ถัดไป: '+(pages[k+1].getAttribute('data-title')||'')+' →');
+        a.href='#'+pages[k+1].id; p.appendChild(a);
+      }
+    });
+    window.addEventListener('hashchange',fromHash); fromHash();
+  }
+
+  /* toolbar */
+  var tools=el('div','rk-bar');
+  if(rb) tools.appendChild(btn('☰ เมนู',function(){nav.classList.toggle('show'); window.scrollTo(0,0);},'rk-menu'));
+  if(d.querySelector('details.step')) tools.appendChild(btn('เปิดทุกข้อ',function(b){
+    var open=b.textContent==='เปิดทุกข้อ';
+    all('details.step',pages.length?pages[cur]:d).forEach(function(s){s.open=open;});
+    b.textContent=open?'พับทุกข้อ':'เปิดทุกข้อ';
+  }));
+  var scale=1;
+  function setScale(v,save){
+    scale=Math.min(1.6,Math.max(0.8,Math.round(v*10)/10));
+    d.documentElement.style.fontSize=(scale*100)+'%'; d.body.style.fontSize=(scale*16)+'px';
+    if(save) try{localStorage.setItem('rk-font',String(scale));}catch(e){}
+  }
+  try{var f=parseFloat(localStorage.getItem('rk-font')); if(f) setScale(f,false);}catch(e){}
+  var minus=btn('ก−',function(){setScale(scale-0.1,true);}), plus=btn('ก+',function(){setScale(scale+0.1,true);});
+  minus.setAttribute('aria-label','ลดขนาดตัวอักษร'); plus.setAttribute('aria-label','เพิ่มขนาดตัวอักษร');
+  tools.appendChild(minus); tools.appendChild(plus);
+  tools.appendChild(btn('พิมพ์ / PDF',function(){window.print();}));
+  main.insertBefore(tools,main.firstChild);
+  var closed=[];
+  window.addEventListener('beforeprint',function(){closed=all('details:not([open])'); closed.forEach(function(s){s.open=true;});});
+  window.addEventListener('afterprint',function(){closed.forEach(function(s){s.open=false;});});
+})();
+</script>"""
+
+REPORT_TYPES = ("customer", "dev", "boss", "runbook")
+
+_PAGE_RE = re.compile(r'<section\b([^>]*\bclass="[^"]*(?<![\w-])page(?![\w-])[^"]*"[^>]*)>', re.I)
+
+
+def build_runbook_shell(body: str, title: str, subtitle: str | None) -> str:
+    """Wrap ``<section class="page" data-title="…">`` blocks in the full-screen
+    runbook layout: a left menu built from the pages (``data-group`` starts a
+    menu heading) and a hero per page from ``data-title`` / ``data-desc``.
+    Attribute values are the author's HTML and are inserted unchanged."""
+    nav: list[str] = []
+    last_group = [""]
+
+    def one_page(m: re.Match) -> str:
+        attrs = m.group(1)
+
+        def attr(name: str) -> str:
+            found = re.search(rf'(?<![\w-]){name}="([^"]*)"', attrs)
+            return found.group(1) if found else ""
+
+        n = sum(1 for item in nav if item.startswith("<a ")) + 1
+        page_id = attr("id") or f"p{n}"
+        page_title = attr("data-title") or f"หน้า {n}"
+        group, desc = attr("data-group"), attr("data-desc")
+        if group and group != last_group[0]:
+            nav.append(f'<div class="rb-group">{group}</div>')
+            last_group[0] = group
+        nav.append(f'<a href="#{page_id}"><i>{n:02d}</i><span>{page_title}</span></a>')
+        tag = m.group(0) if attr("id") else f'<section id="{page_id}"{attrs}>'
+        desc_html = f"<p>{desc}</p>" if desc else ""
+        return f'{tag}<header class="hero"><h1>{page_title}</h1>{desc_html}</header>'
+
+    body = _PAGE_RE.sub(one_page, body)
+    if not nav:
+        raise ValueError(
+            'runbook ต้องมีอย่างน้อย 1 หน้า: <section class="page" data-title="ชื่อหน้า">…</section>'
+        )
+    sub = f"<small>{html.escape(subtitle)}</small>" if subtitle else ""
+    return (
+        '<div class="rb"><aside class="rb-nav">'
+        f'<div class="rb-brand">{html.escape(title)}{sub}</div>'
+        f"<nav>{''.join(nav)}</nav></aside>\n"
+        f'<main class="rb-main">\n{body}\n</main></div>'
+    )
+
+
 _ACCENT_RE = re.compile(r"^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20})$")
 
 
@@ -235,7 +475,13 @@ def label_table_cells(body: str) -> str:
 
 
 class ReportBuilder:
-    def __init__(self, report_type: str, content_dir: str, max_width: int = 1440):
+    def __init__(
+        self,
+        report_type: str,
+        content_dir: str,
+        max_width: int = 1440,
+        content_html: str | None = None,
+    ):
         """Initialize report builder.
 
         Args:
@@ -243,12 +489,13 @@ class ReportBuilder:
             content_dir: directory containing content.html, images.txt, and other files
             max_width: maximum image width in pixels
         """
-        if report_type not in ("customer", "dev", "boss"):
+        if report_type not in REPORT_TYPES:
             raise ValueError(f"Invalid report_type: {report_type}")
 
         self.report_type = report_type
         self.content_dir = Path(content_dir)
         self.max_width = max_width
+        self.content_html = content_html  # generated pages: body given, no content.html
         self.images: dict[str, str] = {}  # name -> data URI
         self.image_md5s: set[str] = set()  # track duplicate images
         self._load_images()
@@ -335,6 +582,7 @@ class ReportBuilder:
                 "customer": "User Manual",
                 "dev": "Technical Report",
                 "boss": "Executive Summary",
+                "runbook": "Runbook",
             }[self.report_type]
         accent_css = ""
         if accent:
@@ -352,6 +600,7 @@ class ReportBuilder:
             template_html[:style_end]
             + EXTRA_CSS
             + REPORT_KIT_CSS
+            + INTERACTIVE_CSS
             + accent_css
             + template_html[style_end : template_html.index("<body>") + len("<body>")]
         )
@@ -429,12 +678,14 @@ class ReportBuilder:
         body = label_table_cells(body)
         # (#927) --title used to reach <title> only; the page opened on its
         # first <h2>. A hero from it, unless the content brings its own heading.
-        if not re.search(r'<h1\b|class="[^"]*\bhero\b', body, re.I):
+        if self.report_type == "runbook":
+            body = build_runbook_shell(body, title, subtitle)
+        elif not re.search(r'<h1\b|class="[^"]*\bhero\b', body, re.I):
             sub = f"<p>{html.escape(subtitle)}</p>" if subtitle else ""
             body = f'<header class="hero"><h1>{html.escape(title)}</h1>{sub}</header>\n{body}'
 
         # Combine and return
-        return head + "\n" + body + "\n" + tail
+        return head + "\n" + body + "\n" + INTERACTIVE_JS + "\n" + tail
 
     def _get_template(self) -> str:
         """Get the base template HTML."""
@@ -457,6 +708,8 @@ class ReportBuilder:
 
     def _get_content(self) -> str:
         """Get the content.html file."""
+        if self.content_html is not None:
+            return self.content_html
         content_file = self.content_dir / "content.html"
         if content_file.exists():
             return content_file.read_text(encoding="utf-8")
@@ -929,6 +1182,78 @@ def report_asset_root() -> Path:
     if DATA_HOME == REPO_ROOT:
         return REPO_ROOT / "assets" / "report"
     return Path(__file__).resolve().parent / "_assets" / "report"
+
+
+def build_reports_index(rows: list[dict], *, remote_up: bool, generated: str) -> str:
+    """The "what is published" page of `takkub report index`: every published
+    report of every project with its state, link and the command that takes
+    it offline. *rows* are plain dicts (project, name, label, created,
+    expires, url, expired, stale) so this module stays free of `remote/`."""
+    esc = html.escape
+    online = sum(1 for r in rows if remote_up and not r["expired"] and r["url"])
+    expired = sum(1 for r in rows if r["expired"])
+
+    def state(r: dict) -> str:
+        if r["expired"]:
+            return '<span class="pill gray">หมดอายุแล้ว</span>'
+        if not remote_up or not r["url"]:
+            pill = '<span class="pill amber">Remote ปิด เปิดจากนอกเครื่องไม่ได้</span>'
+        else:
+            pill = '<span class="pill green">ออนไลน์</span>'
+        if r["stale"]:
+            pill += ' <span class="pill red">ลิงก์อาจใช้ไม่ได้แล้ว</span>'
+        return pill
+
+    def row(r: dict) -> str:
+        link = (
+            f'<a href="{esc(r["url"], quote=True)}" target="_blank" rel="noopener">เปิดรายงาน</a>'
+            f'<pre class="cmd">{esc(r["url"])}</pre>'
+            if r["url"]
+            else '<span class="ref">ยังไม่มีลิงก์ (Remote ยังไม่เคยตั้งค่า)</span>'
+        )
+        label = f"<b>{esc(r['label'])}</b><br>" if r["label"] else ""
+        return (
+            f"<tr><td>{esc(r['project'])}</td>"
+            f"<td>{label}<code>{esc(r['name'])}</code></td>"
+            f"<td>{state(r)}</td>"
+            f"<td>{esc(r['created'])}</td>"
+            f"<td>{esc(r['expires'])}</td>"
+            f"<td>{link}</td>"
+            f'<td><pre class="cmd">takkub report revoke {esc(r["name"])} '
+            f"--project {esc(r['project'])}</pre></td></tr>"
+        )
+
+    if remote_up:
+        banner = '<div class="callout ok">Remote เปิดอยู่ ลิงก์ที่ยังไม่หมดอายุเปิดจากนอกเครื่องได้</div>'
+    else:
+        banner = (
+            '<div class="callout warn">Remote ปิดอยู่ ตอนนี้ไม่มีลิงก์ใดเปิดจากนอกเครื่องได้ '
+            "ลิงก์จะกลับมาใช้ได้เมื่อเปิด Remote (Settings → Remote)</div>"
+        )
+    if rows:
+        table = (
+            '<div class="table-wrap"><table><thead><tr><th>โปรเจค</th><th>รายงาน</th>'
+            "<th>สถานะ</th><th>เผยแพร่เมื่อ</th><th>หมดอายุ</th><th>ลิงก์</th>"
+            "<th>คำสั่งปิดลิงก์</th></tr></thead><tbody>"
+            + "".join(row(r) for r in rows)
+            + "</tbody></table></div>"
+        )
+    else:
+        table = "<p>ยังไม่มีรายงานที่เผยแพร่</p>"
+    body = (
+        f"{banner}\n"
+        f'<div class="kpis"><div class="kpi"><b>{len(rows)}</b><span>รายงานที่เผยแพร่ทั้งหมด</span></div>'
+        f'<div class="kpi"><b>{online}</b><span>เปิดจากนอกเครื่องได้ตอนนี้</span></div>'
+        f'<div class="kpi"><b>{expired}</b><span>หมดอายุแล้ว</span></div></div>\n'
+        f'<section class="sys text-only"><div><h2>รายการ</h2>{table}'
+        '<p class="ref">"ลิงก์อาจใช้ไม่ได้แล้ว" = เผยแพร่ก่อนการตั้งค่า Remote ครั้งล่าสุด '
+        "ออกลิงก์ใหม่ด้วย <code>takkub report relink</code> · "
+        "หน้านี้มีกุญแจของทุกลิงก์ อย่าส่งไฟล์นี้ให้คนอื่น</p></div></section>"
+    )
+    # A directory that never exists: no images.txt and no template override.
+    no_dir = str(Path(__file__).resolve().parent / "_no_content_dir")
+    builder = ReportBuilder("dev", no_dir, content_html=body)
+    return builder.build("รายงานที่เผยแพร่อยู่", subtitle=f"สร้างหน้านี้เมื่อ {generated}")
 
 
 def build_report(

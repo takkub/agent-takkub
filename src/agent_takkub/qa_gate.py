@@ -986,7 +986,9 @@ def _serial_retry_cmd(cmd: list[str], runner: str | None, cwd: Path, pkg: dict) 
         extra = ["--runInBand"]
     else:
         return None
-    return [*cmd, *extra] if "--" in cmd else [*cmd, "--", *extra]
+    from .verify import with_script_args
+
+    return with_script_args(cmd, extra)
 
 
 # ── #608: stale test DB from a killed node test run ─────────────────────────
