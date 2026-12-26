@@ -4,6 +4,8 @@ All notable changes to agent-takkub. Format loosely follows [Keep a Changelog](h
 
 ## [vNEXT]
 
+## [v2.3.18] - 2026-12-26
+
 ### เพิ่ม
 
 - **`takkub report build --type runbook`:** คู่มือทำตามทีละขั้นแบบเต็มจอ มีเมนูซ้าย แสดงทีละหน้า ขั้นตอนพับได้พร้อมเลขขั้นและป้ายบอกเครื่องที่รัน และปุ่ม "ถัดไป" เขียนเป็น `<section class="page" data-title="…">` ใน `content.html` บนมือถือเมนูเป็นปุ่ม ☰ ตอนพิมพ์ออกครบทุกหน้า
